@@ -105,3 +105,51 @@ def test_fast_turn_changes_revision_even_when_poll_misses_running(monkeypatch):
     # Client request ids are scoped to the conversation, including another window.
     queue.submit(Turn("same-id", "b", None, None, "two", [], []))
     _wait(lambda: queue.status("b")["active"] is None)
+
+
+def test_reconnected_client_can_stop_running_turn(monkeypatch):
+    entered, release = Event(), Event()
+    calls = []
+    def stream(*_args, interrupted, **_kwargs):
+        calls.append("start")
+        entered.set()
+        release.wait(3)
+        yield {"event": "done", "data": {"interrupted": interrupted()}}
+    monkeypatch.setattr("app.chat.turn_queue.conductor.chat_stream", stream)
+    queue = TurnQueue(None, None, None)
+    queue.submit(Turn("turn-one", "thread", None, None, "hello", [], []))
+    assert entered.wait(2)
+    assert queue.status("thread")["active"]["id"] == "turn-one"
+    assert not queue.stop_running("other", "turn-one")
+    assert queue.stop_running("thread", "turn-one")
+    assert queue.status("thread")["active"]["stopping"]
+    release.set()
+    _wait(lambda: queue.status("thread")["active"] is None)
+    assert queue.events("thread", "turn-one")["state"] == "interrupted"
+    assert calls == ["start"]
+
+
+def test_stop_endpoint_targets_active_global_turn(monkeypatch):
+    from fastapi.testclient import TestClient
+    from app.main import create_app
+    from app.api import chat
+
+    entered, release = Event(), Event()
+    def stream(*_args, interrupted, **_kwargs):
+        entered.set()
+        release.wait(3)
+        yield {"event": "done", "data": {"interrupted": interrupted()}}
+    monkeypatch.setattr("app.chat.turn_queue.conductor.chat_stream", stream)
+    queue = TurnQueue(None, None, None)
+    monkeypatch.setattr(chat.deps, "chat_turn_queue", lambda: queue)
+    queue.submit(Turn("request-1", "global", None, None, "hello", [], []))
+    assert entered.wait(2)
+    try:
+        client = TestClient(create_app())
+        assert client.get("/api/chat/turns").json()["active"]["id"] == "request-1"
+        response = client.post("/api/chat/turns/request-1/stop")
+        assert response.status_code == 200
+        assert client.get("/api/chat/turns").json()["active"]["stopping"] is True
+    finally:
+        release.set()
+    _wait(lambda: queue.status("global")["active"] is None)

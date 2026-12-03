@@ -71,6 +71,15 @@ def withdraw_chat_turn(turn_id: str, project_id: str | None = None,
         raise HTTPException(409, "这条消息已经开始或不存在")
     return {"id": turn_id, "state": "cancelled"}
 
+
+@router.post("/chat/turns/{turn_id}/stop")
+def stop_chat_turn(turn_id: str, project_id: str | None = None,
+                   conversation_id: str | None = None) -> dict[str, Any]:
+    thread = _resolve_conversation(project_id, conversation_id) or chat_svc.GLOBAL_THREAD
+    if not deps.chat_turn_queue().stop_running(thread, turn_id):
+        raise HTTPException(409, "这条消息已结束或不存在")
+    return {"id": turn_id, "state": "stopping"}
+
 # 对话图片上传限制：单张 ≤10MB，单条消息 ≤4 张（上下文与请求体都扛得住）。
 _CHAT_IMAGE_MAX_BYTES = 10 * 1024 * 1024
 _CHAT_IMAGE_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}

@@ -1,0 +1,944 @@
+{
+  "provider": "minimax",
+  "model": "deepseek-flash",
+  "cases": 11,
+  "critical_total": 39,
+  "warn_total": 85,
+  "blocked_total": 0,
+  "failed_total": 0,
+  "judge_average": null,
+  "passed": false,
+  "by_rule": {
+    "DPT-15": 43,
+    "DIR-01": 25,
+    "LNG-04": 20,
+    "DIR-03": 17,
+    "DIR-10": 7,
+    "DIR-12": 7,
+    "DPT-06": 3,
+    "DIR-14": 2
+  },
+  "avg_dims": {},
+  "results": [
+    {
+      "case": "single_pressure",
+      "name": "单人压迫戏",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "两次运行都出现 critical（首次 2 条 / 复跑 3 条），判为稳定缺陷",
+      "shots": 10,
+      "critical": 3,
+      "warn": 4,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_007 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_003",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_005",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_007",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-10",
+          "severity": "critical",
+          "where": "director",
+          "message": "特写占比 5/10（>40%）：全片怼脸 = 畸变高发 + 观感疲劳"
+        },
+        {
+          "rule": "DIR-12",
+          "severity": "critical",
+          "where": "director",
+          "message": "全片没有一个 wide：场景空间从未交代，观众不知道人在哪"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_005",
+          "message": "提示词里同一句出现两遍：「听筒贴向他的耳朵」——视频模型会当成两个连续动作或两次运镜"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "dialogue_tension",
+      "name": "对峙对话戏",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "两次运行都出现 critical（首次 5 条 / 复跑 3 条），判为稳定缺陷",
+      "shots": 11,
+      "critical": 3,
+      "warn": 7,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_001 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-10",
+          "severity": "critical",
+          "where": "director",
+          "message": "特写占比 6/11（>40%）：全片怼脸 = 畸变高发 + 观感疲劳"
+        },
+        {
+          "rule": "DIR-12",
+          "severity": "critical",
+          "where": "director",
+          "message": "全片没有一个 wide：场景空间从未交代，观众不知道人在哪"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_001",
+          "message": "提示词里同一句出现两遍：「深灰粗织高领毛衣」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_002",
+          "message": "提示词里同一句出现两遍：「中分黑发略长垂至耳」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_004",
+          "message": "提示词里同一句出现两遍：「深灰粗织高领毛衣」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_006",
+          "message": "提示词里同一句出现两遍：「藏青立领夹克内搭白衬衫」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_007",
+          "message": "提示词里同一句出现两遍：「橡皮筋被撑开一道缝」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_009",
+          "message": "提示词里同一句出现两遍：「何清的手还按在推过去的那一半上」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_010",
+          "message": "提示词里同一句出现两遍：「橡皮筋躺在中线正中」——视频模型会当成两个连续动作或两次运镜"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "contact_action",
+      "name": "接触动作戏",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "两次运行都出现 critical（首次 2 条 / 复跑 3 条），判为稳定缺陷",
+      "shots": 7,
+      "critical": 3,
+      "warn": 9,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_000 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_000",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_001",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-10",
+          "severity": "critical",
+          "where": "director",
+          "message": "特写占比 3/7（>40%）：全片怼脸 = 畸变高发 + 观感疲劳"
+        },
+        {
+          "rule": "DIR-12",
+          "severity": "critical",
+          "where": "director",
+          "message": "全片没有一个 wide：场景空间从未交代，观众不知道人在哪"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_000",
+          "message": "提示词里同一句出现两遍：「灰白墙面带水渍与划痕」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_001",
+          "message": "提示词里同一句出现两遍：「灰白墙面带水渍与划痕」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_002",
+          "message": "提示词里同一句出现两遍：「灰白墙面带水渍与划痕」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_003",
+          "message": "提示词里同一句出现两遍：「灰白墙面带水渍与划痕」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_004",
+          "message": "提示词里同一句出现两遍：「灰白墙面带水渍与划痕」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_005",
+          "message": "提示词里同一句出现两遍：「灰白墙面带水渍与划痕」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_006",
+          "message": "提示词里同一句出现两遍：「灰白墙面带水渍与划痕」——视频模型会当成两个连续动作或两次运镜"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "crowd_background",
+      "name": "公共场合群戏",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "两次运行都出现 critical（首次 5 条 / 复跑 4 条），判为稳定缺陷",
+      "shots": 8,
+      "critical": 4,
+      "warn": 10,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_000 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_003 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_004 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_007 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_002",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_005",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_000",
+          "message": "提示词里同一句出现两遍：「高挑混凝土穹顶与成排方形立柱」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_001",
+          "message": "提示词里同一句出现两遍：「冷白顶灯从正上方投下」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_002",
+          "message": "提示词里同一句出现两遍：「地面抛光石材反出湿冷光斑」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_003",
+          "message": "提示词里同一句出现两遍：「高挑混凝土穹顶与成排方形立柱」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_004",
+          "message": "提示词里同一句出现两遍：「冷白顶灯从正上方投下」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_005",
+          "message": "提示词里同一句出现两遍：「冷白顶灯从正上方投下」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_006",
+          "message": "提示词里同一句出现两遍：「高挑混凝土穹顶与成排方形立柱」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_007",
+          "message": "提示词里同一句出现两遍：「高挑混凝土穹顶与成排方形立柱」——视频模型会当成两个连续动作或两次运镜"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "two_scenes_chain",
+      "name": "两场戏 + 接力",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "两次运行都出现 critical（首次 6 条 / 复跑 4 条），判为稳定缺陷",
+      "shots": 10,
+      "critical": 4,
+      "warn": 1,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_000 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_002_006 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-10",
+          "severity": "critical",
+          "where": "director",
+          "message": "特写占比 6/10（>40%）：全片怼脸 = 畸变高发 + 观感疲劳"
+        },
+        {
+          "rule": "DIR-12",
+          "severity": "critical",
+          "where": "director",
+          "message": "全片没有一个 wide：场景空间从未交代，观众不知道人在哪"
+        },
+        {
+          "rule": "DPT-06",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_003",
+          "message": "疑似一镜多运镜（后拉、拉远）：一镜只保留一种主要运动"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "emotion_flip",
+      "name": "情绪骤变",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "两次运行都出现 critical（首次 5 条 / 复跑 2 条），判为稳定缺陷",
+      "shots": 7,
+      "critical": 2,
+      "warn": 0,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-10",
+          "severity": "critical",
+          "where": "director",
+          "message": "特写占比 4/7（>40%）：全片怼脸 = 畸变高发 + 观感疲劳"
+        },
+        {
+          "rule": "DIR-12",
+          "severity": "critical",
+          "where": "director",
+          "message": "全片没有一个 wide：场景空间从未交代，观众不知道人在哪"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "object_carry",
+      "name": "物件承担戏剧",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "两次运行都出现 critical（首次 4 条 / 复跑 4 条），判为稳定缺陷",
+      "shots": 10,
+      "critical": 4,
+      "warn": 3,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_003 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_004 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_007 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_008 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-14",
+          "severity": "warn",
+          "where": "director",
+          "message": "运镜复读：shot_scene_001_001 与 shot_scene_001_002 连续使用同一种运镜（dolly/in，中间仅隔 0 镜）——运镜是配给制，相邻镜头换型或改静止"
+        },
+        {
+          "rule": "DPT-06",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_004",
+          "message": "疑似一镜多运镜（横移、跟拍）：一镜只保留一种主要运动"
+        },
+        {
+          "rule": "DPT-06",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_007",
+          "message": "疑似一镜多运镜（横摇、跟随）：一镜只保留一种主要运动"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "chain_action",
+      "name": "连续动作链",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "两次运行都出现 critical（首次 6 条 / 复跑 5 条），判为稳定缺陷",
+      "shots": 11,
+      "critical": 5,
+      "warn": 22,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_000 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_003 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_010 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_001",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_002",
+          "message": "镜头时长 3.5s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_003",
+          "message": "镜头时长 3.5s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_007",
+          "message": "镜头时长 3.5s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_008",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-10",
+          "severity": "critical",
+          "where": "director",
+          "message": "特写占比 5/11（>40%）：全片怼脸 = 畸变高发 + 观感疲劳"
+        },
+        {
+          "rule": "DIR-12",
+          "severity": "critical",
+          "where": "director",
+          "message": "全片没有一个 wide：场景空间从未交代，观众不知道人在哪"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_000",
+          "message": "提示词里同一句出现两遍：「课本完全没入袋口」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_002",
+          "message": "提示词里同一句出现两遍：「文具盒停在他身前」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_003",
+          "message": "提示词里同一句出现两遍：「三支铅笔并排立在侧袋里」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_005",
+          "message": "提示词里同一句出现两遍：「两个小人的轮廓在夜灯光下清晰可见」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_006",
+          "message": "提示词里同一句出现两遍：「画纸被折回原来的方块」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_007",
+          "message": "提示词里同一句出现两遍：「他的手掌平贴在书包外侧」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_008",
+          "message": "提示词里同一句出现两遍：「拉链头对齐在书包顶端」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_001",
+          "message": "分镜光线的光源和风格指南冲突（分镜「夜灯」，风格指南「台灯、窗」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_002",
+          "message": "分镜光线的光源和风格指南冲突（分镜「夜灯」，风格指南「台灯、窗」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_003",
+          "message": "分镜光线的光源和风格指南冲突（分镜「夜灯」，风格指南「台灯、窗」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_004",
+          "message": "分镜光线的光源和风格指南冲突（分镜「夜灯」，风格指南「台灯、窗」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_005",
+          "message": "分镜光线的光源和风格指南冲突（分镜「夜灯」，风格指南「台灯、窗」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_006",
+          "message": "分镜光线的光源和风格指南冲突（分镜「夜灯」，风格指南「台灯、窗」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_007",
+          "message": "分镜光线的光源和风格指南冲突（分镜「夜灯」，风格指南「台灯、窗」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_008",
+          "message": "分镜光线的光源和风格指南冲突（分镜「夜灯」，风格指南「台灯、窗」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_009",
+          "message": "分镜光线的光源和风格指南冲突（分镜「夜灯」，风格指南「台灯、窗」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_010",
+          "message": "分镜光线的光源和风格指南冲突（分镜「夜灯」，风格指南「台灯、窗」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "night_exterior",
+      "name": "室外夜景",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "两次运行都出现 critical（首次 3 条 / 复跑 2 条），判为稳定缺陷",
+      "shots": 11,
+      "critical": 2,
+      "warn": 12,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_001 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_009 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_002",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_005",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_007",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_000",
+          "message": "提示词里同一句出现两遍：「深灰旧风衣领口竖起」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_001",
+          "message": "提示词里同一句出现两遍：「深灰旧风衣领口竖起」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_003",
+          "message": "提示词里同一句出现两遍：「深灰旧风衣领口竖起」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_004",
+          "message": "提示词里同一句出现两遍：「深灰旧风衣领口竖起」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_005",
+          "message": "提示词里同一句出现两遍：「黑色短发被夜风吹乱」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_006",
+          "message": "提示词里同一句出现两遍：「深灰旧风衣领口竖起」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_008",
+          "message": "提示词里同一句出现两遍：「深灰旧风衣领口竖起」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_009",
+          "message": "提示词里同一句出现两遍：「深灰旧风衣领口竖起」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_010",
+          "message": "提示词里同一句出现两遍：「黑色短发被夜风吹乱」——视频模型会当成两个连续动作或两次运镜"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "slow_threat",
+      "name": "慢节奏威胁",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "两次运行都出现 critical（首次 3 条 / 复跑 5 条），判为稳定缺陷",
+      "shots": 10,
+      "critical": 5,
+      "warn": 14,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_000 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_001 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_003 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_004 没有写 final_frame：请补上镜头结束那一帧的可见状态——视频模型把最后一帧当情绪目的地，没有目的地的镜头会漂"
+        },
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_008 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_004",
+          "message": "镜头时长 2.5s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_005",
+          "message": "镜头时长 2.5s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_000",
+          "message": "提示词里同一句出现两遍：「落地窗外灰白城市天际线」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_009",
+          "message": "提示词里同一句出现两遍：「落地窗外灰白城市天际线」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_000",
+          "message": "分镜光线的光源和风格指南冲突（分镜「日光、窗」，风格指南「钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_001",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_002",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_003",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_004",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_005",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_006",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_007",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_008",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_009",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "money_group",
+      "name": "排钱多机位戏",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "两次运行都出现 critical（首次 4 条 / 复跑 4 条），判为稳定缺陷",
+      "shots": 7,
+      "critical": 4,
+      "warn": 3,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_000 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-01",
+          "severity": "critical",
+          "where": "director",
+          "message": "镜头 shot_scene_001_005 只有「身体微动作」一类细节，画面会单薄：在不臃肿的前提下再补一到两类物理细节"
+        },
+        {
+          "rule": "DIR-10",
+          "severity": "critical",
+          "where": "director",
+          "message": "特写占比 3/7（>40%）：全片怼脸 = 畸变高发 + 观感疲劳"
+        },
+        {
+          "rule": "DIR-12",
+          "severity": "critical",
+          "where": "director",
+          "message": "全片没有一个 wide：场景空间从未交代，观众不知道人在哪"
+        },
+        {
+          "rule": "DIR-14",
+          "severity": "warn",
+          "where": "director",
+          "message": "运镜复读：shot_scene_001_001 与 shot_scene_001_003 连续使用同一种运镜（dolly/in，中间仅隔 1 镜）——运镜是配给制，相邻镜头换型或改静止"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_001",
+          "message": "提示词里同一句出现两遍：「视线从钱移到客人脸上」——视频模型会当成两个连续动作或两次运镜"
+        },
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_004",
+          "message": "提示词里同一句出现两遍：「下颌线绷成一条硬边」——视频模型会当成两个连续动作或两次运镜"
+        }
+      ],
+      "judge": []
+    }
+  ]
+}

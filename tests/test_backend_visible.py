@@ -88,7 +88,8 @@ def test_memories_按项目过滤(client, store, sample_text):
 # ---------- 白模 ----------
 
 
-def test_blockout_返回施工单与渲染状态(client, sample_text):
+def test_blockout_返回施工单与渲染状态(client, sample_text, tmp_path, monkeypatch):
+    monkeypatch.setattr("app.api.blockout.blockout_dir", lambda pid: tmp_path / "blender" / pid)
     project = _project(client, sample_text)
     r = client.get(f"/api/projects/{project['id']}/blockout")
     assert r.status_code == 200, r.text

@@ -39,6 +39,29 @@ const activeNo = ref(1)
 const lookLibrary = ref([])
 const lookSelections = ref({ scenes: {}, shots: {} })
 const sceneCharacters = ref({})
+const recoveryIds = reactive({})
+const recoveringJobs = reactive({})
+async function recoverVideoJob(job) {
+  const taskId = (recoveryIds[job.id] || '').trim()
+  if (!taskId) { notify('请填写服务商任务号', 'error'); return }
+  recoveringJobs[job.id] = true
+  try {
+    await api(`/video/jobs/${job.id}/recover`, 'POST', { external_task_id: taskId })
+    await loadVideoJobs()
+    notify('已保存任务号，正在查询原任务', 'ok')
+  } catch (e) { notify(`无法查询：${e.message}`, 'error') }
+  finally { recoveringJobs[job.id] = false }
+}
+async function releaseUnknownJob(job) {
+  if (!window.confirm('请先在服务商处核对。解除后可重新生成，若原任务已接收可能重复扣费。确定解除？')) return
+  recoveringJobs[job.id] = true
+  try {
+    await api(`/video/jobs/${job.id}/release-unknown`, 'POST')
+    await loadVideoJobs()
+    notify('已解除占位，可重新生成', 'ok')
+  } catch (e) { notify(`无法解除：${e.message}`, 'error') }
+  finally { recoveringJobs[job.id] = false }
+}
 async function loadLooks() {
   if (!store.pid) return
   const lib = await api(`/projects/${store.pid}/library`)
@@ -165,7 +188,8 @@ function videoBadge(c) {
   const job = latestJob(c.head.id)
   const st = job && job.status
   if (job && st === 'succeeded' && job.video_url) return { label: '已出片', cls: 'ok' }
-  if (st === 'generating' || st === 'pending' || st === 'queued') return { label: '生成中', cls: 'warn' }
+  if (st === 'submission_unknown') return { label: '结果待核对', cls: 'warn' }
+  if (st === 'generating' || st === 'pending' || st === 'queued' || st === 'submitting') return { label: '生成中', cls: 'warn' }
   if (st === 'failed') return { label: '失败', cls: 'bad' }
   if (st === 'cancelled') return { label: '已取消', cls: 'dim' }
   return { label: '未生成', cls: 'dim' }
@@ -507,7 +531,20 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
               <span class="sg-title">片段 {{ String(c.no).padStart(2, '0') }}</span>
               <span class="sg-sub">引用 {{ assetChipsOf(c).length }} 项资产 · 约 {{ groupTotal(c).toFixed(1) }} 秒 · {{ c.members.length }} 个分镜</span>
               <span class="badge" :class="promptStatusBadge(c).cls">{{ promptStatusBadge(c).label }}</span>
-              <span class="badge" :class="videoBadge(c).cls">{{ videoBadge(c).label }}</span>
+              <span class="badge" :class="videoBadge(c).cls" :title="latestJob(c.head.id)?.error_message || ''">{{ videoBadge(c).label }}</span>
+            </div>
+
+            <p v-if="latestJob(c.head.id)?.status === 'submission_unknown'" class="sg-sub">
+              上次提交可能已被服务商接收并扣费，请先到服务商处核对。填写任务号前，请确认它属于本片段和当前账号；系统无法核实任务内容。
+            </p>
+            <div v-if="latestJob(c.head.id)?.status === 'submission_unknown'" @click.stop>
+              <label>找到原任务后，填写服务商任务号：
+                <input v-model="recoveryIds[latestJob(c.head.id).id]" maxlength="256" />
+              </label>
+              <button type="button" :disabled="recoveringJobs[latestJob(c.head.id).id]"
+                @click="recoverVideoJob(latestJob(c.head.id))">查询原任务</button>
+              <button type="button" :disabled="recoveringJobs[latestJob(c.head.id).id]"
+                @click="releaseUnknownJob(latestJob(c.head.id))">已核对，解除占位</button>
             </div>
 
             <div class="chips">

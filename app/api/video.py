@@ -907,6 +907,20 @@ def cancel_video_job(job_id: str) -> dict[str, Any]:
     return _video_service.cancel_video_job(job_id)
 
 
+class RecoverVideoJobRequest(BaseModel):
+    external_task_id: str
+
+
+@router.post("/video/jobs/{job_id}/recover")
+def recover_video_job(job_id: str, payload: RecoverVideoJobRequest) -> dict[str, Any]:
+    return _video_service.recover_unknown_video_job(job_id, payload.external_task_id)
+
+
+@router.post("/video/jobs/{job_id}/release-unknown")
+def release_unknown_video_job(job_id: str) -> dict[str, Any]:
+    return _video_service.release_unknown_video_job(job_id)
+
+
 @router.post("/video/jobs/{job_id}/retry")
 def retry_video_job(job_id: str) -> dict[str, Any]:
     """重试失败的视频生成任务（业务体在 app/video/service.py）。"""

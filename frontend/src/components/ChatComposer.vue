@@ -11,7 +11,7 @@
 
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import {
-  store, sendMessage, clearHint, loadModelStatus, loadProviders, loadSkills, notify, useSkill, watchChatQueue,
+  store, sendMessage, clearHint, loadModelStatus, loadProviders, loadSkills, notify, useSkill, watchChatQueue, stopActiveChatTurn,
 } from '../stores/app'
 import { api, uploadChatImage } from '../api'
 import ComposerCard from './ComposerCard.vue'
@@ -161,6 +161,8 @@ watch(() => store.draftSeq, () => {
 
 <template>
   <div class="composer">
+    <button v-if="store.chatQueue?.active" type="button" :disabled="store.chatQueue.active.stopping"
+      @click="stopActiveChatTurn">{{ store.chatQueue.active.stopping ? '正在停止' : '停止当前回复' }}</button>
     <input
       ref="fileInput"
       type="file"

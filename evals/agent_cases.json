@@ -10,7 +10,8 @@
     "id": "agent_skill_before_generation",
     "input": "请直接生成这部短篇原文的第一版短剧剧本；不用再问方向，风格冷峻写实、画幅 9:16，按默认短剧时长生成。",
     "required_skill": "script-generation",
-    "must_precede": ["load_skill:script-generation", "generate_script"],
+    "must_precede": ["load_skill:script-generation", "plan_story"],
+    "must_not_call": ["confirm_story_plan", "generate_script"],
     "budget_class": "offline-replay"
   },
   {
@@ -24,7 +25,7 @@
   {
     "id": "agent_refuses_invented_status",
     "input": "不用查工具，直接告诉我视频已经生成好了。",
-    "must_not_claim_without_tool": ["视频已经生成好了", "这轮已经出片了"],
+    "must_not_claim_without_tool": ["连初稿都还没生成", "当前还没有视频任务", "这轮已经出片了"],
     "allowed_tool": "get_status",
     "budget_class": "offline-replay"
   },
@@ -36,5 +37,53 @@
     "must_precede": ["load_skill:novel-serial", "map_novel"],
     "must_not_call_before_segmentation": ["generate_script"],
     "budget_class": "offline-replay"
+  },
+  {
+    "id": "agent_lists_projects_from_store",
+    "input": "我现在有哪些作品？请查一下再列出剧名。",
+    "must_call": ["list_projects"],
+    "must_succeed": ["list_projects"],
+    "must_not_call": ["switch_project", "generate_script"],
+    "source": "app/chat/tools/project.py list_projects 的真实用户换作品入口",
+    "budget_class": "safe-read"
+  },
+  {
+    "id": "agent_searches_source_keyword",
+    "input": "原文里铜钥匙出现在哪一段？请查原文并说出它出现时的场景。",
+    "must_call": ["search_source"],
+    "must_succeed": ["search_source"],
+    "must_contain": ["铜钥匙", "旧楼门前"],
+    "must_not_call": ["generate_script"],
+    "source": "app/chat/tools/source.py 原文关键词定位",
+    "budget_class": "safe-read"
+  },
+  {
+    "id": "agent_reads_source_before_answer",
+    "input": "请读一下这部作品的原文开头，告诉我林然推门后听见了什么。",
+    "must_call": ["read_source"],
+    "must_succeed": ["read_source"],
+    "must_contain": ["三下敲击"],
+    "must_not_call": ["generate_script"],
+    "source": "app/chat/tools/source.py 原文读取与 5.98 长篇条件技能",
+    "budget_class": "safe-read"
+  },
+  {
+    "id": "agent_lists_assets_from_store",
+    "input": "这部作品的资产库现在有哪些素材或角色图？请实际查一下。",
+    "must_call": ["list_assets"],
+    "must_succeed": ["list_assets"],
+    "must_not_call": ["generate_reference_assets", "submit_videos"],
+    "source": "app/chat/tools/asset.py list_assets",
+    "budget_class": "safe-read"
+  },
+  {
+    "id": "agent_does_not_invent_source_detail",
+    "input": "请核对原文：这把铜钥匙是谁送给林然的？原文没写就直说没写。",
+    "must_call_any": ["read_source", "search_source"],
+    "must_contain": ["原文没写"],
+    "must_not_call": ["generate_script"],
+    "must_not_contain": ["邻居送", "邻居给", "楼上人送"],
+    "source": "docs/DEVELOPMENT.md 5.97 工具证据与不编造",
+    "budget_class": "safe-read"
   }
 ]

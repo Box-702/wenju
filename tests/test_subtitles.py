@@ -10,6 +10,8 @@ from __future__ import annotations
 import time
 from types import SimpleNamespace
 
+import pytest
+
 from app.domain import (
     Character,
     Location,
@@ -334,6 +336,21 @@ def test_finalize_film_without_any_clip_raises(monkeypatch, tmp_path):
         raise AssertionError("应该抛异常")
     except ValueError as e:
         assert "没有" in str(e)
+
+
+def test_finalize_keeps_assembled_film_if_registration_fails(monkeypatch, tmp_path):
+    from app.video import finalize as fin
+    from app import home
+
+    store = _finalize_env(monkeypatch, tmp_path, n_shots=1)
+    monkeypatch.setattr(home, "runs_root", lambda: tmp_path / "runs")
+    def fail(*args, **kwargs):
+        raise OSError("database unavailable")
+    monkeypatch.setattr(fin, "_register_asset", fail)
+    with pytest.raises(RuntimeError, match="成片入库失败"):
+        fin.finalize_film("p1", store=store)
+    files = list((tmp_path / "runs" / "finalize-recovery").glob("*/film.mp4"))
+    assert len(files) == 1 and files[0].read_bytes() == b"fake mp4"
 
 
 def test_finalize_manager_lifecycle(monkeypatch):

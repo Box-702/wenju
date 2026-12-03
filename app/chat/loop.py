@@ -270,12 +270,27 @@ class AgentLoop:
                 return
 
             keep_from = _fit_turn_budget(messages, keep_from)
+            if sum(_msg_chars(message) for message in messages) > _TURN_CHAR_BUDGET:
+                text = "这次对话内容太长，暂时无法继续。请开启新对话，或把内容分段发送。"
+                yield LoopEvent("_truncated", {})
+                yield LoopEvent("_complete", {"text": text})
+                yield LoopEvent("token", {"delta": text})
+                return
             available = self._available_tools()
             bound = model.bind_tools(available) if available else model
             exposed_schema_count = len(available)
             context_chars = sum(_msg_chars(message) for message in messages)
             model_started = time.monotonic()
-            resp = yield from self._call(bound, messages, stream=stream)
+            try:
+                resp = yield from self._call(bound, messages, stream=stream)
+            except Exception as exc:
+                if not _is_context_limit_error(exc):
+                    raise
+                text = "当前模型能处理的内容长度不足。请开启新对话、分段发送，或换用支持更长内容的模型。"
+                yield LoopEvent("_truncated", {})
+                yield LoopEvent("_complete", {"text": text})
+                yield LoopEvent("token", {"delta": text})
+                return
             if self.interrupted():
                 yield LoopEvent("_interrupted", {})
                 return
@@ -428,6 +443,14 @@ class AgentLoop:
 # ---------------------------------------------------------------------
 # 截断小件（内核专用；tools/context.short 从这里再导出，一份实现）
 # ---------------------------------------------------------------------
+
+
+def _is_context_limit_error(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return any(marker in text for marker in (
+        "context_length_exceeded", "maximum context length", "context window exceeded",
+        "prompt is too long", "input is too long", "上下文长度超限",
+    ))
 
 
 def _msg_chars(m: dict[str, Any]) -> int:

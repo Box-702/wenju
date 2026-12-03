@@ -109,6 +109,9 @@ class VideoJobManager:
     ) -> None:
         """在线程中执行：提交 → 轮询 → 回调。"""
         loop = asyncio.new_event_loop()
+        with self._lock:
+            original_job = self._jobs.get(job_id)
+        external_id = None
         try:
             # 提交任务
             self._update(job_id, status="submitting")
@@ -124,14 +127,15 @@ class VideoJobManager:
 
         except Exception as e:  # noqa: BLE001
             log.warning("视频任务 %s 失败：%s", job_id, e)
-            self._update(
-                job_id,
-                status="failed",
-                error=str(e),
-                finished_at=datetime.now(UTC).isoformat(),
-            )
+            self._update(job_id, status="generating" if external_id else "submission_unknown",
+                         error=(f"查询中断，请等待恢复：{e}" if external_id else
+                                f"提交结果未知，服务商可能已接单或扣费，请先核对服务商任务：{e}"))
         finally:
             loop.close()
+            with self._lock:
+                if (self._jobs.get(job_id) is original_job
+                        and original_job.get("status") == "generating"):
+                    self._jobs.pop(job_id, None)
 
     def _poll_until_done(
         self,
@@ -170,12 +174,11 @@ class VideoJobManager:
                 self._update(job_id, finished_at=datetime.now(UTC).isoformat())
                 return
 
-        # 超时
+        # 本地等待耗尽不代表远端失败；释放线程给巡检继续接管。
         self._update(
             job_id,
-            status="timeout",
-            error="轮询超时（超过最大等待时间）",
-            finished_at=datetime.now(UTC).isoformat(),
+            status="generating",
+            error="等待时间较长，服务商任务可能仍在运行，稍后继续查询",
         )
 
     # ---- 接管已在跑的任务（进程重启后恢复）----
@@ -203,7 +206,7 @@ class VideoJobManager:
         if not external_task_id:
             return False
         with self._lock:
-            if job_id in self._jobs:
+            if job_id in self._jobs and self._jobs[job_id].get("status") != "submission_unknown":
                 return False
             self._jobs[job_id] = {
                 "id": job_id,
@@ -229,12 +232,14 @@ class VideoJobManager:
             log.warning("接管任务 %s 轮询失败：%s", job_id, e)
             self._update(
                 job_id,
-                status="failed",
-                error=f"接管后轮询失败：{e}",
-                finished_at=datetime.now(UTC).isoformat(),
+                status="generating",
+                error=f"查询中断，请等待恢复：{e}",
             )
         finally:
             loop.close()
+            with self._lock:
+                if self._jobs.get(job_id, {}).get("status") == "generating":
+                    self._jobs.pop(job_id, None)
 
     def _update(self, job_id: str, **fields: Any) -> None:
         """更新内存任务状态；状态有实质变化时通知回调（回调会把状态写回 DB）。"""
@@ -259,6 +264,8 @@ class VideoJobManager:
                 cb(job_id, snapshot)
             except Exception as e:  # noqa: BLE001
                 log.warning("视频任务回调失败：%s", e)
+                if snapshot.get("status") == "submitting":
+                    raise
 
     def cancel(self, job_id: str, provider: VideoProvider) -> bool:
         """取消正在运行的任务。"""

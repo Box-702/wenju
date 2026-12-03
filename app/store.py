@@ -546,10 +546,8 @@ class ModelPreference(Base):
         return _json_load(self.params_json, {})
 
 
-#: 视频任务里表示「还在跑」的状态。数据库里都表示任务未到终态。
-#: 提交幂等与孤儿任务接管都以这份清单为准——两处必须一致，否则会出现
-#: 「提交时认为在途、接管时认为已死」的窗口。
-ACTIVE_VIDEO_JOB_STATUSES = ("pending", "submitting", "queued", "generating")
+#: 防重复提交使用的未终结状态。结果未知也要保留占位，但不应反复交给巡检。
+ACTIVE_VIDEO_JOB_STATUSES = ("pending", "submitting", "queued", "generating", "submission_unknown")
 
 #: 到了这些状态，这一轮出片意图就结束了——claim 随之释放，同一镜头可再提新意图。
 VIDEO_JOB_TERMINAL_STATUSES = ("succeeded", "failed", "cancelled")
@@ -591,7 +589,7 @@ class VideoJob(Base):
     model: Mapped[str] = mapped_column(default="")
     prompt: Mapped[str] = mapped_column(default="")
     params_json: Mapped[str] = mapped_column(default="{}")
-    status: Mapped[str] = mapped_column(default="pending")  # pending|queued|generating|succeeded|failed|cancelled
+    status: Mapped[str] = mapped_column(default="pending")  # 包含 submission_unknown，见 ACTIVE_VIDEO_JOB_STATUSES
     external_task_id: Mapped[str | None] = mapped_column(default=None)
     video_url: Mapped[str | None] = mapped_column(default=None)
     error_message: Mapped[str | None] = mapped_column(default=None)
@@ -2048,6 +2046,28 @@ class Store:
                 .all()
             )
 
+    def recover_unknown_video_job(self, job_id: str, external_task_id: str) -> bool:
+        """仅一次绑定用户核对的厂商任务号；并发恢复不能覆盖彼此。"""
+        with self.session() as s:
+            updated = (s.query(VideoJob)
+                       .filter(VideoJob.id == job_id, VideoJob.status == "submission_unknown")
+                       .update({"external_task_id": external_task_id, "status": "queued",
+                                "error_message": None}, synchronize_session=False))
+            s.commit()
+            return updated == 1
+
+    def release_unknown_video_job(self, job_id: str) -> bool:
+        """用户核对后解除占位；状态与 claim 在同一事务中修改。"""
+        with self.session() as s:
+            updated = (s.query(VideoJob)
+                       .filter(VideoJob.id == job_id, VideoJob.status == "submission_unknown")
+                       .update({"status": "failed", "error_message": "用户已核对并解除占位"},
+                               synchronize_session=False))
+            if updated:
+                s.query(VideoJobClaim).filter_by(task_id=job_id).delete(synchronize_session=False)
+            s.commit()
+            return updated == 1
+
     def list_unfinished_video_jobs(self, limit: int = 200) -> list[VideoJob]:
         """还没到终态的任务（供启动时接管孤儿任务，见 app/video/sweeper.py）。
 
@@ -2057,7 +2077,7 @@ class Store:
         with self.session() as s:
             return (
                 s.query(VideoJob)
-                .filter(VideoJob.status.in_(ACTIVE_VIDEO_JOB_STATUSES))
+                .filter(VideoJob.status.in_(("pending", "submitting", "queued", "generating")))
                 .order_by(VideoJob.created_at.asc())
                 .limit(limit)
                 .all()

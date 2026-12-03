@@ -5,7 +5,7 @@
 # （用户看到的是一团乱，比直接报错糟得多）。这组测试锁住：
 #   1. 忙时拒绝（非流式 / 流式都 409）；
 #   2. 正常结束 / 客户端断开后锁被释放（三个出口都有覆盖）；
-#   3. 审阅动作（resume）走确定性路径，不占互斥位。
+#   3. 审阅动作（resume）同样写消息和版本，必须受互斥保护。
 # =====================================================================
 
 from __future__ import annotations
@@ -84,8 +84,8 @@ def test_busy_conversation_rejected_stream(client, sample_text):
         conductor.release_thread(conv)
 
 
-def test_resume_bypasses_mutex(client, sample_text):
-    """审阅动作走确定性路径、不碰 LLM，不占互斥位也不被它挡。"""
+def test_resume_obeys_mutex(client, sample_text):
+    """审阅虽不调 LLM，仍会写消息和版本，不能与另一轮并发。"""
     pid, conv = _conversation(client, sample_text)
     assert conductor.acquire_thread(conv)
     try:
@@ -96,7 +96,7 @@ def test_resume_bypasses_mutex(client, sample_text):
                 "meta": {"intent": "resume", "run_id": "run_不存在的", "action": "reject"},
             },
         )
-        assert resp.status_code != 409, resp.text
+        assert resp.status_code == 409, resp.text
     finally:
         conductor.release_thread(conv)
 

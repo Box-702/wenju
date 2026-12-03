@@ -23,8 +23,36 @@ os.environ.setdefault("VIDEO_SWEEPER_ENABLED", "false")
 # ~/.wenju（懒迁移会把开发库复制进去）。钉到临时目录，与真实家目录零接触。
 import tempfile  # noqa: E402
 
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def _test_home_root() -> Path:
+    """选一个绝对、可写、且绝不在仓库里的临时根目录。
+
+    Git Bash 里 TEMP=/tmp 时，Windows 版 tempfile 会逐级回落到 os.getcwd()。
+    pytest 从仓库根启动，WENJU_HOME 就被钉进仓库，每跑一轮按 pid 堆一个
+    wenju-test-*（2026-11 实测堆了 168 个、35MB）。这里显式排除仓库根，
+    兜底走 LOCALAPPDATA/Temp，再不行用 ~/.cache。
+    """
+    local = os.environ.get("LOCALAPPDATA")
+    candidates = [Path(tempfile.gettempdir())]
+    if local:
+        candidates.append(Path(local) / "Temp")
+    candidates.append(Path.home() / ".cache")
+    for base in candidates:
+        try:
+            base = base.resolve()
+        except OSError:
+            continue
+        if not base.is_absolute() or base == _REPO_ROOT or _REPO_ROOT in base.parents:
+            continue
+        if base.is_dir() and os.access(base, os.W_OK):
+            return base
+    raise RuntimeError("找不到可写的临时目录给 WENJU_HOME（已排除仓库根）")
+
+
 os.environ.setdefault(
-    "WENJU_HOME", str(Path(tempfile.gettempdir()) / f"wenju-test-{os.getpid()}"))
+    "WENJU_HOME", str(_test_home_root() / f"wenju-test-{os.getpid()}"))
 
 from app.config import Settings  # noqa: E402
 from app.llm import LLM  # noqa: E402
@@ -57,30 +85,40 @@ def tmp_db_path(tmp_path_factory: pytest.TempPathFactory):
 
 @pytest.fixture(scope="session", autouse=True)
 def sweep_stale_test_leftovers():
-    """会话开始时清扫上一轮没删掉的测试垃圾（data/ 的 workspace_test_* 与 test_*.db）。
+    """会话开始时清扫上一轮没删掉的测试垃圾（data/ 的 workspace_test_* 与 test_*.db、
+    仓库根的 wenju-test-* / pytest-of-*）。
 
     2026-11-12 清理工作区时发现：Windows 句柄延迟让 fixture 末尾的 rmtree/unlink
     偶发失败，几十轮测试在 data/ 和 ~/.wenju/workspace 堆出 100+ 个空目录。
     单靠「失败出声」止不住堆积——本轮先回收上轮的遗骸，目录才能保持干净。
     只认 workspace_test_<pid>_* / test_<pid>_*.db 这两种带进程号指纹的名字，
     不碰正在运行会话的（按 mtime 跳过 1 小时内新建的，避免竞争）。
+
+    2026-12-03 追加：Git Bash 的 TEMP=/tmp 会让 tempfile 回落到仓库根，WENJU_HOME
+    和 pytest 自己的 tmp 目录都会在仓库里按 pid 开新目录（实测 168 个 / 35MB）。
+    根因已在 _test_home_root() 里堵住，这里再把历史遗留按 1 小时守卫回收一遍。
     """
     import glob
     import shutil
     import time as _t
 
-    d = Path(__file__).resolve().parent.parent / "data"
-    roots = [d, Path.home() / ".wenju" / "workspace"]
-    for r in roots:
-        if not r.is_dir():
-            continue
-        for p in r.glob("workspace_test_*"):
-            try:
-                if _t.time() - p.stat().st_mtime < 3600:
-                    continue  # 可能是并行会话正在用的
-                shutil.rmtree(p, ignore_errors=True)
-            except OSError:
-                pass
+    def _sweep(pattern: str, roots: list[Path]) -> None:
+        for r in roots:
+            if not r.is_dir():
+                continue
+            for p in r.glob(pattern):
+                try:
+                    if _t.time() - p.stat().st_mtime < 3600:
+                        continue  # 可能是并行会话正在用的
+                    if p.is_dir():
+                        shutil.rmtree(p, ignore_errors=True)
+                except OSError:
+                    pass
+
+    d = _REPO_ROOT / "data"
+    _sweep("workspace_test_*", [d, Path.home() / ".wenju" / "workspace"])
+    _sweep("wenju-test-*", [_REPO_ROOT])
+    _sweep("pytest-of-*", [_REPO_ROOT])
     for db in glob.glob(str(d / "test_*_*.db")):
         try:
             if _t.time() - os.path.getmtime(db) < 3600:

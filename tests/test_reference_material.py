@@ -336,11 +336,12 @@ def test_reference_window_bounds(store, client, sample_text, monkeypatch, second
     assert resp.status_code == (200 if ok else 400), resp.text
 
 
-def test_relay_anchor_prefers_last_frame_image(monkeypatch):
+def test_relay_anchor_prefers_last_frame_image(monkeypatch, store):
     """接力锚首选尾帧图（seedance 借鉴清单 #1，2026-11-13）：
     公网成片直链 → reference_images 里出现 data:image/png，reference_videos 清空；
     抽帧失败回退裁尾视频；两条都失败透传整条（可用性 > 省钱）。"""
     import app.video.service as svc
+    monkeypatch.setattr("app.deps.store", lambda: store)
     def _fake_frame_ok(url):
         return "data:image/png;base64,RkFJTUU="
 
@@ -372,13 +373,14 @@ def test_relay_anchor_prefers_last_frame_image(monkeypatch):
     assert len(p4.reference_images) <= 9
 
 
-def test_ark_relay_url_passthrough_keeps_trust_provenance(monkeypatch):
+def test_ark_relay_url_passthrough_keeps_trust_provenance(monkeypatch, store):
     """方舟成片直链必须原样透传（2026-11-14 实测推翻「接力概率被拦」）：
     抽帧/裁尾转 data URI 会丢出处，方舟审核按「随手上传的真人素材」拦
     （孔乙己 001_004 两次 content[5] 被拒即此）；Ark 自家直链走信任传递免审
     （探针 cgt-20261114000257 实锤）。抽帧函数在此被 patch 成「必成功」，
     若实现回退到抽帧路径本测试必挂。"""
     import app.video.service as svc
+    monkeypatch.setattr("app.deps.store", lambda: store)
 
     monkeypatch.setattr("app.media.inline.clip_last_frame_uri",
                         lambda u: "data:image/png;base64=FRAME")

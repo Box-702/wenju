@@ -151,9 +151,9 @@ def _register_asset(store: Any, project_id: str, path: Path, *, kind: str, name:
 
     asset_id = gen_id("asset")
     data = path.read_bytes()
-    path.unlink(missing_ok=True)
     store.add_asset(project_id, kind=kind, name=name, source="finalize",
                     url=f"/api/assets/file/{asset_id}", id=asset_id, content=data)
+    path.unlink(missing_ok=True)
     return {"asset_id": asset_id, "url": f"/api/assets/file/{asset_id}"}
 
 
@@ -218,6 +218,7 @@ def finalize_film(
 
     shots: list[Shot] = []
     tmp = Path(tempfile.mkdtemp(prefix="finalize_"))
+    keep_tmp = False
     try:
         clips: list[str] = []
         warnings: list[str] = []
@@ -426,8 +427,22 @@ def finalize_film(
         if duration <= 0:
             duration = sum(max(1.0, s.duration_sec) for s in shots)  # 兜底：校准后的计划时长
         suffix = f"·第{episode}集" if episode is not None else ""
-        video_info = _register_asset(store, project_id, current, kind="video",
-                                     name=f"成片·{project.title}{suffix}.mp4")
+        try:
+            video_info = _register_asset(store, project_id, current, kind="video",
+                                         name=f"成片·{project.title}{suffix}.mp4")
+        except Exception as exc:
+            from ..home import runs_root
+
+            try:
+                recovery_root = runs_root() / "finalize-recovery"
+                recovery_root.mkdir(parents=True, exist_ok=True)
+                recovery_dir = Path(tempfile.mkdtemp(prefix="film_", dir=recovery_root))
+                recovery_path = recovery_dir / "film.mp4"
+                shutil.copy2(current, recovery_path)
+            except OSError:
+                keep_tmp = True
+                recovery_path = current
+            raise RuntimeError(f"成片入库失败，文件已保留在 {recovery_path}：{exc}") from exc
         emit("成片已交付")
         return {
             "video_asset_id": video_info["asset_id"],
@@ -444,7 +459,8 @@ def finalize_film(
             "warnings": warnings,
         }
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        if not keep_tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
 
 
 def _media_duration_sec(path: Path) -> float:

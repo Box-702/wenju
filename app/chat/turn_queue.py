@@ -122,11 +122,23 @@ class TurnQueue:
             self._bump(thread)
             return True
 
+    def stop_running(self, thread: str, turn_id: str) -> bool:
+        """请求运行中的对话在当前模型或工具调用返回后停止。"""
+        with self.lock:
+            key = self._key(thread, turn_id)
+            turn = self.turns.get(key)
+            if not turn or self.active.get(thread) != key or turn.state != "running":
+                return False
+            turn.stop.set()
+            self._bump(thread)
+            return True
+
     def _view(self, turn: Turn) -> dict[str, Any]:
         q = self.waiting.get(turn.thread, ())
         key = self._key(turn.thread, turn.id)
         return {"id": turn.id, "message": turn.message, "guide": turn.guide,
-                "state": turn.state, "position": list(q).index(key) + 1 if key in q else 0}
+                "state": turn.state, "stopping": turn.stop.is_set(),
+                "position": list(q).index(key) + 1 if key in q else 0}
 
     def status(self, thread: str) -> dict[str, Any]:
         with self.lock:

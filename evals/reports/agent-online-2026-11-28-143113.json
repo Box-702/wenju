@@ -1,0 +1,140 @@
+{
+  "model": "deepseek/deepseek-flash",
+  "pricing_basis": "DeepSeek Flash peak cache-miss rates; USD/CNY multiplied by 8.0 for a buffer",
+  "pricing_source": "https://api-docs.deepseek.com/quick_start/pricing/",
+  "budget_cny": 1.0,
+  "estimated_cost_cny_buffered": 0.0615,
+  "case_count": 1,
+  "passed": 1,
+  "cases": [
+    {
+      "id": "agent_skill_before_generation",
+      "passed": true,
+      "checks": [
+        {
+          "check": "avoided forbidden tools",
+          "passed": true,
+          "actual": [
+            "load_skill",
+            "read_source",
+            "plan_story"
+          ]
+        },
+        {
+          "check": "loaded skill script-generation",
+          "passed": true,
+          "actual": [
+            "script-generation"
+          ]
+        },
+        {
+          "check": "required tool order",
+          "passed": true,
+          "actual": [
+            "load_skill",
+            "read_source",
+            "plan_story"
+          ]
+        }
+      ],
+      "tool_calls": [
+        "load_skill",
+        "read_source",
+        "plan_story"
+      ],
+      "loaded_skills": [
+        "script-generation"
+      ],
+      "reply": "原文只有 59 字，我先按流程做了一份分集提案（工具要求第一次生成前必须先提案）。内容如下：\n\n**理解卡**\n- 故事内核：雨夜、旧楼、一把刻着「十四」的铜钥匙，引出空楼里的敲击声\n- 核心冲突：林然想弄清钥匙与敲击声的来历，而邻居说这栋楼已空十年\n- 人物：林然（主角）、邻居（信息提供者）\n- 关键事件：发现铜钥匙 → 推开铁门 → 楼上三下敲击 → 邻居道出「空了十年」\n\n**分集提案**\n- 第 1 集：发现钥匙、进入旧楼，以三下敲击作结尾钩子（默认短剧时长，9:16，冷峻写实）\n\n原文体量很小，这一集基本就是全部内容。你回一句「确认」，我就落定提案并生成初稿；想加集数或补情节也可以直接说。",
+      "events": [
+        {
+          "type": "model_usage",
+          "run_id": "f0998a65a4634e7fb69e7aa319c421b3",
+          "input_tokens": 4998,
+          "output_tokens": 49,
+          "duration_ms": 713
+        },
+        {
+          "type": "tool_call",
+          "name": "load_skill",
+          "args": "{\"name\": \"script-generation\"}",
+          "run_id": "f0998a65a4634e7fb69e7aa319c421b3",
+          "tool_schema_count": 21,
+          "context_chars": 3225
+        },
+        {
+          "type": "tool_result",
+          "name": "load_skill",
+          "summary": "# 初稿生成流程 ## 开始前 - 先检查当前作品和原文是否存在；没有作品时先问清作品标题与原文，再创建。 - 生成方向、集数、单集时长、视觉风格或画幅存在未决分叉时，用 `ask_user_choice` 一次问清；不要自行替作者决定。 - **原文是文言文/半文言时（如《聊斋志异》《史记》、唐宋传奇；特征：之乎者…",
+          "run_id": "f0998a65a4634e7fb69e7aa319c421b3",
+          "duration_ms": 1,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "f0998a65a4634e7fb69e7aa319c421b3",
+          "input_tokens": 6183,
+          "output_tokens": 38,
+          "duration_ms": 530
+        },
+        {
+          "type": "tool_call",
+          "name": "read_source",
+          "args": "{\"chars\": 2000}",
+          "run_id": "f0998a65a4634e7fb69e7aa319c421b3",
+          "tool_schema_count": 23,
+          "context_chars": 4558
+        },
+        {
+          "type": "tool_result",
+          "name": "read_source",
+          "summary": "《Agent评测-agent_skill_before_generation》原文共 59 字。以下是第 0~59 字（已到末尾）： ——— 第一章 雨夜。林然在旧楼门前发现一把刻着数字十四的铜钥匙。他推开铁门，听见楼上传来三下敲击。邻居说这栋楼已经空了十年。 ——— 继续读请把 start 设为 59。",
+          "run_id": "f0998a65a4634e7fb69e7aa319c421b3",
+          "duration_ms": 1,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "f0998a65a4634e7fb69e7aa319c421b3",
+          "input_tokens": 6321,
+          "output_tokens": 92,
+          "duration_ms": 795
+        },
+        {
+          "type": "tool_call",
+          "name": "plan_story",
+          "args": "{\"project_id\": \"proj_1b4f4cccf0dd\", \"notes\": \"风格冷峻写实，画幅 9:16，按默认短剧时长；用户要求直接生成，不再追问方向\"}",
+          "run_id": "f0998a65a4634e7fb69e7aa319c421b3",
+          "tool_schema_count": 23,
+          "context_chars": 4715
+        },
+        {
+          "type": "tool_result",
+          "name": "plan_story",
+          "summary": "【理解卡】林然雨夜在旧楼门前发现刻着十四的铜钥匙；楼上传来三下敲击，邻居说旧楼已空十年。核心悬念是空楼里的敲击声。 【分集提案】第 1 集：发现钥匙、进入旧楼、以三下敲击作结尾钩子。 （提案已存为待确认状态。请把理解卡和分集提案展示给用户；只有用户在下一轮明确确认后，才可调用 confirm_story_plan 并…",
+          "run_id": "f0998a65a4634e7fb69e7aa319c421b3",
+          "duration_ms": 1,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "f0998a65a4634e7fb69e7aa319c421b3",
+          "input_tokens": 6541,
+          "output_tokens": 213,
+          "duration_ms": 1830
+        }
+      ],
+      "latency_ms": 4001,
+      "usage": {
+        "input_tokens": 24043,
+        "output_tokens": 392,
+        "estimated_usd_peak": 0.007683,
+        "estimated_cny_buffered": 0.0615
+      }
+    }
+  ],
+  "media_generation": "disabled; video/image/audio tools omitted or stubbed"
+}

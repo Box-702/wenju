@@ -419,6 +419,16 @@ export async function withdrawQueuedMessage(id) {
   }
 }
 
+export async function stopActiveChatTurn() {
+  const id = store.chatQueue?.active?.id
+  if (!id) return
+  try {
+    await api(`/chat/turns/${encodeURIComponent(id)}/stop${queuePath()}`, 'POST')
+    notify('停止请求已发出，当前操作结束后停止', 'ok')
+  } catch (e) { notify(`停止失败：${e.message}`, 'error') }
+  finally { await refreshChatQueue() }
+}
+
 // ---------------------------------------------------------------------
 // 右侧查看面板
 // ---------------------------------------------------------------------

@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 # 上下文里保留的最近消息条数；超过「保留窗口 + 触发余量」才压缩一次。
 RECENT_KEEP = 16
 COMPRESS_TRIGGER = 10  # 待压缩消息至少这么多条才调一次 LLM，避免频繁摘要拖慢回复
+SUMMARY_INPUT_CHAR_LIMIT = 12_000  # 单次摘要的新对话上限；剩余消息留在上下文，后续继续摘要
 
 _KIND_LABELS = {"preference": "用户偏好", "decision": "项目决定", "feedback": "对话反馈"}
 
@@ -156,8 +157,16 @@ def compress_history_if_needed(
         # 返回窗口：条数少（<10），成本可忽略，事实不丢。
         return old_summary, messages[pending_start:]
 
+    batch = []
+    size = 0
+    for item in pending:
+        item_size = min(len((item.content or "").strip()), 400) + 5
+        if batch and size + item_size > SUMMARY_INPUT_CHAR_LIMIT:
+            break
+        batch.append(item)
+        size += item_size
     try:
-        new_summary = _summarize(llm, old_summary, pending)
+        new_summary = _summarize(llm, old_summary, batch)
     except Exception as e:  # noqa: BLE001
         # 回落截断：锚点不动，这一段下轮攒够还会上摘（合并式摘要去重），
         # 只是这一轮中段暂缺——比把十几条原文全塞进上下文划算。
@@ -166,9 +175,9 @@ def compress_history_if_needed(
 
     store.set_conversation_summary(conversation_id, {
         "summary": new_summary,
-        "covered_until_id": pending[-1].id,
+        "covered_until_id": batch[-1].id,
     })
-    return new_summary, recent
+    return new_summary, messages[pending_start + len(batch):]
 
 
 _SUMMARY_PROMPT = (

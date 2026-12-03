@@ -105,6 +105,18 @@ def test_repeat_submit_does_not_create_second_job(client, sample_text, monkeypat
     assert len(jobs) == 1, f"重复提交建了 {len(jobs)} 个任务（会重复计费）"
 
 
+def test_unknown_submission_keeps_claim(client, sample_text, monkeypatch, store):
+    monkeypatch.setattr(video_service, "_submit_video_job", lambda job: None)
+    project = _project(client, sample_text)
+    version_id = _version(client, project["id"], [_shot("shot_a")])
+    first = _submit(client, project["id"], version_id, "shot_a").json()
+    store.update_video_job(first["id"], status="submission_unknown")
+    second = _submit(client, project["id"], version_id, "shot_a")
+    assert second.status_code == 200
+    assert second.json()["id"] == first["id"]
+    assert second.json()["reused"] is True
+
+
 def test_submit_after_success_creates_new_job(client, sample_text, monkeypatch):
     """上一版已出片的镜头再次提交是合法的「重出片」，不能被幂等挡住。"""
     monkeypatch.setattr(video_service, "_submit_video_job", lambda job: None)

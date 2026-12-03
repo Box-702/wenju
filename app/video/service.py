@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -948,6 +949,38 @@ def _auto_references(project_id: str, shot_id: str | None, version_id: str | Non
 
 
 # ---------- 取消 / 重试 ----------
+
+
+def recover_unknown_video_job(job_id: str, external_task_id: str) -> dict[str, Any]:
+    """绑定用户核对的任务号，仅查询，不提交新的生成。"""
+    external_task_id = external_task_id.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", external_task_id):
+        raise HTTPException(400, "请填写有效的服务商任务号")
+    store = deps.store()
+    job = store.get_video_job(job_id)
+    if not job:
+        raise HTTPException(404, "任务不存在")
+    if job.status != "submission_unknown":
+        raise HTTPException(409, "该任务不处于结果待核对状态")
+    provider = _resolve_video_provider(job.provider)
+    if provider is None:
+        raise HTTPException(409, "请先恢复该服务商的配置")
+    if not store.recover_unknown_video_job(job_id, external_task_id):
+        raise HTTPException(409, "任务状态已变化，请刷新后再试")
+    try:
+        deps.video_manager().attach(job_id, provider, external_task_id, status="queued")
+    except Exception as e:  # 已落库，巡检可接管
+        log.warning("恢复任务 %s 的查询失败，等待巡检：%s", job_id, e)
+    return {"id": job_id, "status": "queued", "note": "已保存任务号，将继续查询，不会重新生成"}
+
+
+def release_unknown_video_job(job_id: str) -> dict[str, Any]:
+    store = deps.store()
+    if not store.get_video_job(job_id):
+        raise HTTPException(404, "任务不存在")
+    if not store.release_unknown_video_job(job_id):
+        raise HTTPException(409, "任务状态已变化，请刷新后再试")
+    return {"id": job_id, "status": "failed", "note": "已解除占位，没有重新生成"}
 
 
 def cancel_video_job(job_id: str) -> dict[str, Any]:

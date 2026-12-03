@@ -37,6 +37,8 @@
    跨镜字段比对**（屏幕左右）——词表层查不了「这一镜和上一镜对不对得上」，
    而越轴是第一杀手。
 
+视频提交响应丢失时保留 `submission_unknown` 和防重占位；已有厂商任务号的轮询中断由巡检续查。详见 DEVELOPMENT 5.141。
+
 **改东西先看哪里**：
 
 | 想改 | 去哪 |
@@ -78,6 +80,11 @@ N2D/                          小说→成片直跑工作流（体检/批处理�
 ├── regen_prompts.py          对已有作品重跑导演+摄影（零出片费用）→ 新版本 + 对照 md
 ├── orchard_relay.py          果园对白 A/B 轮（import_storyboard→批准→批次→合成，验证接力）
 └── probe_seedance.py         Seedance 适配器校准探针（真 key 打最小任务对字段）
+
+evals/                        评测工具（不被 app/ 运行时反向依赖）
+├── agent_baseline.py         25 条既有回归组成的零费用 Agent 执行闸门基线
+├── agent_baseline_cases.json 场景、来源、测试目标的固定清单
+└── agent_online.py           10 条真实模型轨迹的显式付费评测及零费用重判
 ```
 
 **体量分布**（实测约 3.7 万行 Python，越靠上越重业务；

@@ -46,7 +46,8 @@ def _wire_video_job_writeback() -> None:
 
     status_map = {
         "pending": "pending",
-        "submitting": "pending",
+        "submitting": "submitting",
+        "submission_unknown": "submission_unknown",
         "queued": "queued",
         "generating": "generating",
         "succeeded": "succeeded",
@@ -68,7 +69,8 @@ def _wire_video_job_writeback() -> None:
         try:
             get_store().update_video_job(job_id, **fields)
         except Exception:  # noqa: BLE001
-            pass
+            if info.get("status") == "submitting":
+                raise
 
     video_manager().on_complete(_writeback)
 

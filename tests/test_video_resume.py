@@ -8,8 +8,8 @@
 # 这里锁住四条：
 #   1. 接管只从轮询开始，**绝不 create_job**（否则两条片子两份钱）；
 #   2. 接管是幂等的（同一个任务不会挂两个线程）；
-#   3. 没有服务商任务号的（提交到一半死的）判失败并说明，不留着转圈；
-#   4. 服务商配置丢了也判失败，而不是静默卡住。
+#   3. 没有服务商任务号时保留结果未知，阻止重复提交；
+#   4. 服务商配置丢失时保留任务号，等待恢复配置后继续查询。
 # =====================================================================
 
 from __future__ import annotations
@@ -145,25 +145,32 @@ def test_巡检跳过已在盯的任务(store, fast_poll, manager):
     assert counts["attached"] == 0 and counts["already"] == 1
 
 
-def test_没有任务号的孤儿判失败并说明(store, fast_poll, manager):
-    """进程死在「提交」与「拿到任务号」之间——服务商那边没有这条任务，无从接管。"""
+def test_没有任务号的孤儿结果未知(store, fast_poll, manager):
+    """没拿到任务号不能证明服务商没有接单。"""
     job = _job(store, external=None)
 
     counts = resume_orphans(store=store, manager=manager, resolve_provider=lambda _n: FakeProvider())
     assert counts["dropped"] == 1
     row = store.get_video_job(job.id)
-    assert row.status == "failed"
-    assert "没有服务商任务号" in (row.error_message or "")
+    assert row.status == "submission_unknown"
+    assert "可能已接单" in (row.error_message or "")
+    assert store.find_active_video_job(row.project_id, row.shot_id).id == row.id
 
 
-def test_服务商配置丢了也判失败(store, fast_poll, manager):
+def test_旧版pending无任务号也不能认定未提交(store, fast_poll, manager):
+    job = _job(store, status="pending", external=None)
+    resume_orphans(store=store, manager=manager, resolve_provider=lambda _n: FakeProvider())
+    assert store.get_video_job(job.id).status == "submission_unknown"
+
+
+def test_服务商配置丢了保留在途任务(store, fast_poll, manager):
     job = _job(store, provider="已被删掉的厂商")
 
     counts = resume_orphans(store=store, manager=manager, resolve_provider=lambda _n: None)
     assert counts["dropped"] == 1
     row = store.get_video_job(job.id)
-    assert row.status == "failed"
-    assert "无法接管" in (row.error_message or "")
+    assert row.status == "generating"
+    assert "恢复配置" in (row.error_message or "")
 
 
 def test_已终态的任务不会被巡检捡起来(store, fast_poll, manager):
@@ -207,3 +214,43 @@ def test_transient_poll_errors_do_not_fail_job(manager):
     finals = [i for i in seen if i["status"] in ("succeeded", "failed")]
     assert finals and finals[-1]["status"] == "succeeded", f"瞬断被误判成死：{finals}"
     assert finals[-1]["video_url"] == p.url
+
+
+def test_submit_timeout_is_unknown_and_never_retried(manager):
+    class LostResponse(FakeProvider):
+        async def create_job(self, prompt, params=None):
+            self.created += 1
+            raise TimeoutError("响应丢失")
+
+    seen = []
+    manager.on_complete(lambda _, info: seen.append(dict(info)))
+    provider = LostResponse()
+    manager.submit("lost", provider, "prompt")
+    assert _wait(lambda: any(s["status"] == "submission_unknown" for s in seen))
+    assert provider.created == 1
+    assert "可能已接单" in seen[-1]["error"]
+
+
+def test_writeback_failure_prevents_remote_submission(manager):
+    seen = []
+    provider = FakeProvider()
+    def callback(_, info):
+        seen.append(info["status"])
+        if info["status"] == "submitting":
+            raise RuntimeError("database unavailable")
+    manager.on_complete(callback)
+    manager.submit("no_write", provider, "prompt")
+    assert _wait(lambda: "submission_unknown" in seen)
+    assert provider.created == 0
+
+
+def test_poll_budget_exhaustion_allows_reattach(manager, monkeypatch):
+    monkeypatch.setattr(queue_mod, "MAX_POLLS", 1)
+    seen = []
+    manager.on_complete(lambda _, info: seen.append(dict(info)))
+    provider = FakeProvider(result="generating")
+    assert manager.attach("slow", provider, "ext_slow")
+    assert _wait(lambda: bool(seen) and not manager.is_tracked("slow"))
+    assert seen[-1]["status"] == "generating"
+    assert manager.attach("slow", FakeProvider(), "ext_slow")
+    assert _wait(lambda: any(s["status"] == "succeeded" for s in seen))

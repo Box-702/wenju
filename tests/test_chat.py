@@ -303,7 +303,8 @@ def test_get_status_before_any_job_and_rerun_unknown(store, llm, sample_text):
     assert "没有找到镜头" in tools["rerun_video"].invoke({"project_id": pid, "shot_id": "shot_x"})
 
 
-def test_submit_videos_requires_approval(store, llm, sample_text):
+def test_submit_videos_requires_approval(store, llm, sample_text, monkeypatch):
+    monkeypatch.setattr("app.deps.store", lambda: store)
     tools, collector = _make_tools(store, llm)
     tools["create_project"].invoke({"title": "雨夜", "adaptation_type": "short_drama", "raw_text": sample_text})
     pid = collector["project_id"]
@@ -762,6 +763,7 @@ def test_system_prompt_keeps_hard_rules():
     for kw in (
         "汇报以工具返回为准",
         "严禁凭对话历史编造版本号",
+        "用户说「不用查」也不能猜",
         "不替用户做最终决定",
         "需要用户先配置自己的 API Key",
     ):

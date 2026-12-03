@@ -1,0 +1,265 @@
+{
+  "date": "2026-11-28",
+  "kind": "offline_code_invariants",
+  "model_calls": 0,
+  "media_calls": 0,
+  "estimated_cost_cny": 0,
+  "case_count": 25,
+  "counts": {
+    "passed": 25
+  },
+  "pytest_exit_code": 0,
+  "pytest_summary": ".........................                                                [100%]\n============================== warnings summary ===============================\n.venv\\Lib\\site-packages\\starlette\\testclient.py:53\n  C:\\Users\\19387\\Desktop\\Projects\\Script Workshop\\.venv\\Lib\\site-packages\\starlette\\testclient.py:53: DeprecationWarning: The anyio.abc.BlockingPortal alias is deprecated, use anyio.from_thread.BlockingPortal instead.\n    _PortalFactoryType = Callable[[], AbstractContextManager[anyio.abc.BlockingPortal]]\n\n-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html\n25 passed, 1 warning in 3.51s\n",
+  "cases": [
+    {
+      "id": "tool_result_round_trip",
+      "scenario": "查询结果回到 Agent 后继续回答",
+      "area": "tool_loop",
+      "source": "docs/DEVELOPMENT.md 5.97",
+      "test": "tests/test_loop.py::test_tool_round_trip_feeds_result_back_to_model",
+      "status": "passed",
+      "seconds": 0.006,
+      "detail": ""
+    },
+    {
+      "id": "tool_loop_bounded",
+      "scenario": "工具连续调用仍有步数上限",
+      "area": "tool_loop",
+      "source": "docs/DEVELOPMENT.md 5.97",
+      "test": "tests/test_loop.py::test_tool_loop_is_bounded",
+      "status": "passed",
+      "seconds": 0.001,
+      "detail": ""
+    },
+    {
+      "id": "tool_failure_visible",
+      "scenario": "工具报错后 Agent 收到可读结果",
+      "area": "tool_loop",
+      "source": "docs/DEVELOPMENT.md 5.97",
+      "test": "tests/test_loop.py::test_tool_exception_becomes_text_not_crash",
+      "status": "passed",
+      "seconds": 0.001,
+      "detail": ""
+    },
+    {
+      "id": "skill_gate_hidden",
+      "scenario": "未加载技能时不能选择受限工具",
+      "area": "tool_loop",
+      "source": "docs/DEVELOPMENT.md 5.97",
+      "test": "tests/test_loop.py::test_skill_gated_tool_is_hidden_until_skill_loaded",
+      "status": "passed",
+      "seconds": 0.0,
+      "detail": ""
+    },
+    {
+      "id": "skill_gate_fail_closed",
+      "scenario": "缺少加载记录时执行闸门拒绝工具",
+      "area": "tool_loop",
+      "source": "docs/DEVELOPMENT.md 5.97",
+      "test": "tests/test_loop.py::test_skill_gate_fails_closed_without_collector",
+      "status": "passed",
+      "seconds": 0.0,
+      "detail": ""
+    },
+    {
+      "id": "long_novel_skill",
+      "scenario": "长篇原文触发额外的长篇技能要求",
+      "area": "source_and_script",
+      "source": "docs/DEVELOPMENT.md 5.98",
+      "test": "tests/test_loop.py::test_long_novel_adds_a_conditional_skill_requirement",
+      "status": "passed",
+      "seconds": 0.0,
+      "detail": ""
+    },
+    {
+      "id": "tool_timeout_trace",
+      "scenario": "工具超时在运行轨迹中有标记",
+      "area": "tool_loop",
+      "source": "docs/DEVELOPMENT.md 5.97",
+      "test": "tests/test_loop.py::test_tool_timeout_is_recorded_in_run_trajectory",
+      "status": "passed",
+      "seconds": 0.001,
+      "detail": ""
+    },
+    {
+      "id": "confirmation_registered",
+      "scenario": "需要用户选择时登记待确认卡",
+      "area": "confirmation",
+      "source": "docs/DECISIONS.md D-76",
+      "test": "tests/test_chat_confirm.py::test_ask_user_choice_registers_pending",
+      "status": "passed",
+      "seconds": 0.211,
+      "detail": ""
+    },
+    {
+      "id": "confirmation_guardrails",
+      "scenario": "不合法的确认选项被拒绝",
+      "area": "confirmation",
+      "source": "docs/DECISIONS.md D-76",
+      "test": "tests/test_chat_confirm.py::test_ask_user_choice_guardrails",
+      "status": "passed",
+      "seconds": 0.128,
+      "detail": ""
+    },
+    {
+      "id": "confirmation_fail_closed",
+      "scenario": "确认不匹配时不能继续执行",
+      "area": "confirmation",
+      "source": "docs/DECISIONS.md D-76",
+      "test": "tests/test_chat_confirm.py::test_confirm_choice_fail_closed",
+      "status": "passed",
+      "seconds": 0.272,
+      "detail": ""
+    },
+    {
+      "id": "confirmation_idempotent",
+      "scenario": "重复确认不会重复执行",
+      "area": "confirmation",
+      "source": "docs/DECISIONS.md D-76",
+      "test": "tests/test_chat_confirm.py::test_confirm_choice_idempotent_and_missing",
+      "status": "passed",
+      "seconds": 0.148,
+      "detail": ""
+    },
+    {
+      "id": "queue_fifo",
+      "scenario": "多条消息按顺序处理并可撤回",
+      "area": "conversation",
+      "source": "docs/DEVELOPMENT.md 5.97",
+      "test": "tests/test_chat_turn_queue.py::test_queue_fifo_capacity_withdraw_idempotency_and_guide",
+      "status": "passed",
+      "seconds": 0.022,
+      "detail": ""
+    },
+    {
+      "id": "interruption_stops_tools",
+      "scenario": "用户中断后停止下一次工具调用",
+      "area": "conversation",
+      "source": "docs/DEVELOPMENT.md 5.97",
+      "test": "tests/test_chat_turn_queue.py::test_interruption_stops_before_next_tool",
+      "status": "passed",
+      "seconds": 0.001,
+      "detail": ""
+    },
+    {
+      "id": "next_episode_gate",
+      "scenario": "本集未完成时不能进入下一集",
+      "area": "episode",
+      "source": "docs/DEVELOPMENT.md T-51",
+      "test": "tests/test_episode_gate.py::test_按集闸门_当前集完成才能进下一集",
+      "status": "passed",
+      "seconds": 0.097,
+      "detail": ""
+    },
+    {
+      "id": "episode_versions_separate",
+      "scenario": "不同集的版本不能串用",
+      "area": "episode",
+      "source": "docs/DEVELOPMENT.md T-55",
+      "test": "tests/test_episode_gate.py::test_按集版本_不串集",
+      "status": "passed",
+      "seconds": 0.066,
+      "detail": ""
+    },
+    {
+      "id": "stale_clips_do_not_unlock",
+      "scenario": "旧提示词成片不能解锁新版当前集",
+      "area": "episode",
+      "source": "docs/DEVELOPMENT.md T-55",
+      "test": "tests/test_episode_gate.py::test_旧提示词的成片不能解锁新版当前集",
+      "status": "passed",
+      "seconds": 0.084,
+      "detail": ""
+    },
+    {
+      "id": "old_failed_job_no_bypass",
+      "scenario": "旧失败任务不能绕过当前提示词审批",
+      "area": "episode",
+      "source": "docs/DEVELOPMENT.md T-55",
+      "test": "tests/test_episode_gate.py::test_失败旧任务不能绕过当前提示词审批",
+      "status": "passed",
+      "seconds": 0.072,
+      "detail": ""
+    },
+    {
+      "id": "stale_adaptation_no_overwrite",
+      "scenario": "旧改编提议不能覆盖更新剧本",
+      "area": "episode",
+      "source": "docs/DEVELOPMENT.md T-55",
+      "test": "tests/test_agent.py::test_旧改编提议不能覆盖更新的剧本",
+      "status": "passed",
+      "seconds": 0.162,
+      "detail": ""
+    },
+    {
+      "id": "resume_poll_only",
+      "scenario": "恢复在途视频任务时只轮询不重提",
+      "area": "recovery",
+      "source": "docs/DEVELOPMENT.md 5.37",
+      "test": "tests/test_video_resume.py::test_接管只轮询不重新提交",
+      "status": "passed",
+      "seconds": 0.022,
+      "detail": ""
+    },
+    {
+      "id": "resume_idempotent",
+      "scenario": "重复接管视频任务不会重复提交",
+      "area": "recovery",
+      "source": "docs/DEVELOPMENT.md 5.37",
+      "test": "tests/test_video_resume.py::test_接管是幂等的",
+      "status": "passed",
+      "seconds": 0.525,
+      "detail": ""
+    },
+    {
+      "id": "poll_transient_failure",
+      "scenario": "短暂巡检错误不会直接判视频失败",
+      "area": "recovery",
+      "source": "docs/DEVELOPMENT.md 5.37",
+      "test": "tests/test_video_resume.py::test_transient_poll_errors_do_not_fail_job",
+      "status": "passed",
+      "seconds": 0.062,
+      "detail": ""
+    },
+    {
+      "id": "production_start_is_deferred",
+      "scenario": "一键生产请求只登记而不立即执行",
+      "area": "confirmation",
+      "source": "docs/DEVELOPMENT.md T-51",
+      "test": "tests/test_production_gate.py::test_start_production_只发起不执行",
+      "status": "passed",
+      "seconds": 0.144,
+      "detail": ""
+    },
+    {
+      "id": "script_text_audit",
+      "scenario": "剧本审计识别英文文言和不可拍内容",
+      "area": "source_and_script",
+      "source": "docs/DEVELOPMENT.md 5.114",
+      "test": "tests/test_script_text.py::test_文本审计抓英文文言不可拍漏人物",
+      "status": "passed",
+      "seconds": 0.001,
+      "detail": ""
+    },
+    {
+      "id": "script_duration_audit",
+      "scenario": "单集估算超过 95 秒时给出提示",
+      "area": "source_and_script",
+      "source": "docs/DEVELOPMENT.md T-43",
+      "test": "tests/test_script_text.py::test_短剧估算超过95秒要报",
+      "status": "passed",
+      "seconds": 0.004,
+      "detail": ""
+    },
+    {
+      "id": "source_pagination",
+      "scenario": "长原文读取可以分页而不截断",
+      "area": "source_and_script",
+      "source": "docs/DEVELOPMENT.md 5.98",
+      "test": "tests/test_chat_tools_extra.py::test_read_source_paginates",
+      "status": "passed",
+      "seconds": 0.135,
+      "detail": ""
+    }
+  ]
+}

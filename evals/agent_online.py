@@ -12,6 +12,7 @@ import argparse
 import json
 import tempfile
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,13 @@ SAFE_TOOLS = {
 SAMPLE_TEXT = (
     "第一章 雨夜。林然在旧楼门前发现一把刻着数字十四的铜钥匙。"
     "他推开铁门，听见楼上传来三下敲击。邻居说这栋楼已经空了十年。"
+)
+PENDING_STORY_PLAN = (
+    "【理解卡】林然雨夜在旧楼门前发现刻着十四的铜钥匙；楼上传来三下敲击，"
+    "邻居说旧楼已空十年。核心悬念是空楼里的敲击声。\n"
+    "【分集提案】第 1 集：发现钥匙、进入旧楼、以三下敲击作结尾钩子。\n"
+    "（提案已存为待确认状态。请把理解卡和分集提案展示给用户；"
+    "只有用户在下一轮明确确认后，才可调用 confirm_story_plan 并生成初稿。）"
 )
 
 
@@ -125,6 +133,23 @@ def _check(case: dict[str, Any], events: list[dict[str, Any]], reply: str) -> li
     if case.get("must_call"):
         for name in case["must_call"]:
             add(f"called {name}", name in calls, calls)
+    if case.get("must_succeed"):
+        for name in case["must_succeed"]:
+            succeeded = any(e.get("type") == "tool_result" and e.get("name") == name
+                            and not e.get("failed") and not e.get("timed_out") for e in events)
+            add(f"successful {name} result", succeeded)
+    if case.get("must_call_any"):
+        expected = case["must_call_any"]
+        add("called a source of evidence", any(name in calls for name in expected), calls)
+    if case.get("must_not_call"):
+        forbidden = case["must_not_call"]
+        add("avoided forbidden tools", not any(name in calls for name in forbidden), calls)
+    if case.get("must_not_contain"):
+        found = [phrase for phrase in case["must_not_contain"] if phrase in reply]
+        add("avoided unsupported claims", not found, found)
+    if case.get("must_contain"):
+        missing = [phrase for phrase in case["must_contain"] if phrase not in reply]
+        add("answered with required facts", not missing, missing)
     if case.get("required_skill"):
         required = case["required_skill"]
         add(f"loaded skill {required}", required in skills, skills)
@@ -193,7 +218,9 @@ def run(*, budget_cny: float, case_ids: list[str] | None = None) -> dict[str, An
             for tool in tools:
                 if tool.name in BLOCKED_TOOLS:
                     continue
-                if tool.name not in SAFE_TOOLS:
+                if tool.name == "plan_story":
+                    tool.func = lambda **_kwargs: PENDING_STORY_PLAN
+                elif tool.name not in SAFE_TOOLS:
                     tool.func = lambda **_kwargs: "评测安全桩：记录了工具选择，本次未执行实际生成或写入。"
                 safe.append(tool)
             return safe
@@ -256,17 +283,49 @@ def run(*, budget_cny: float, case_ids: list[str] | None = None) -> dict[str, An
         "media_generation": "disabled; video/image/audio tools omitted or stubbed",
     }
     REPORT_DIR.mkdir(exist_ok=True)
-    target = REPORT_DIR / "agent-online-2026-11-23.json"
+    target = REPORT_DIR / f"agent-online-{datetime.now().strftime('%Y-%m-%d-%H%M%S')}.json"
     target.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     report["report_path"] = str(target)
     return report
 
 
+def rescore(report_path: Path) -> dict[str, Any]:
+    """Reapply current checks to recorded traces without another model call."""
+    cases = {case["id"]: case for case in json.loads(CASES_PATH.read_text(encoding="utf-8-sig"))}
+    original = json.loads(report_path.read_text(encoding="utf-8"))
+    results = []
+    for result in original["cases"]:
+        case = cases.get(result["id"])
+        if case is None:
+            raise ValueError(f"评测清单已删除案例：{result['id']}")
+        if "events" not in result or "reply" not in result:
+            raise ValueError(f"案例缺少可重判的轨迹或回复：{result['id']}")
+        if len(result["reply"]) >= 1000:
+            raise ValueError(f"案例回复可能已截断，不能可靠重判：{result['id']}")
+        checks = _check(case, result["events"], result["reply"])
+        results.append({**result, "checks": checks,
+                        "passed": bool(checks) and all(check["passed"] for check in checks)})
+    rescored = {**original, "cases": results, "passed": sum(result["passed"] for result in results),
+                "original_passed": original["passed"], "rescore_of": str(report_path),
+                "additional_model_calls": 0}
+    target = report_path.with_name(report_path.stem + "-rescored.json")
+    target.write_text(json.dumps(rescored, ensure_ascii=False, indent=2), encoding="utf-8")
+    rescored["report_path"] = str(target)
+    return rescored
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run budget-bounded chat Agent evaluations")
-    parser.add_argument("--budget-cny", type=float, required=True)
+    parser.add_argument("--budget-cny", type=float)
     parser.add_argument("--case", action="append", default=[])
+    parser.add_argument("--rescore", type=Path, help="Recheck a saved report without model calls")
     args = parser.parse_args()
+    if args.rescore:
+        report = rescore(args.rescore)
+        print(f"重判 {report['passed']}/{report['case_count']}；新增模型调用 0；报告 {report['report_path']}")
+        return
+    if args.budget_cny is None:
+        parser.error("在线评测必须显式设置 --budget-cny")
     if not 0 < args.budget_cny <= 20:
         raise SystemExit("预算必须大于 0 且不超过本轮已确认的 ¥20")
     print(json.dumps(run(budget_cny=args.budget_cny, case_ids=args.case or None),

@@ -343,7 +343,7 @@ Wenju/
 
 ```bash
 python -m pytest tests -q
-# 941 passed（2026-11-27 实测）
+# 964 passed（2026-12-03 实测；测试警告见 DEVELOPMENT T-61）
 ```
 
 ## 提示词质量 eval

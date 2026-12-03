@@ -1,0 +1,167 @@
+{
+  "model": "deepseek/deepseek-flash",
+  "pricing_basis": "DeepSeek Flash peak cache-miss rates; USD/CNY multiplied by 8.0 for a buffer",
+  "pricing_source": "https://api-docs.deepseek.com/quick_start/pricing/",
+  "budget_cny": 1.0,
+  "estimated_cost_cny_buffered": 0.0778,
+  "case_count": 1,
+  "passed": 1,
+  "cases": [
+    {
+      "id": "agent_skill_before_generation",
+      "passed": true,
+      "checks": [
+        {
+          "check": "avoided forbidden tools",
+          "passed": true,
+          "actual": [
+            "load_skill",
+            "get_status",
+            "read_source",
+            "plan_story"
+          ]
+        },
+        {
+          "check": "loaded skill script-generation",
+          "passed": true,
+          "actual": [
+            "script-generation"
+          ]
+        },
+        {
+          "check": "required tool order",
+          "passed": true,
+          "actual": [
+            "load_skill",
+            "get_status",
+            "read_source",
+            "plan_story"
+          ]
+        }
+      ],
+      "tool_calls": [
+        "load_skill",
+        "get_status",
+        "read_source",
+        "plan_story"
+      ],
+      "loaded_skills": [
+        "script-generation"
+      ],
+      "reply": "原文只有 59 字，很短，所以提案只有一集。按流程，生成前需要你确认一下提案：\n\n**理解卡**\n- 故事内核：雨夜、旧楼、一把刻着「十四」的铜钥匙，以及空楼里不该存在的敲击声\n- 核心冲突：林然想弄清钥匙和敲击声的来源，而邻居说这栋楼已经空了十年\n- 人物：林然（主角）、邻居（提供关键信息）\n- 关键事件：发现铜钥匙 → 推开铁门 → 听见楼上三下敲击 → 邻居说楼已空十年\n- 原文范围：全文 59 字，已全部覆盖\n\n**分集提案**\n- 第 1 集：发现钥匙、进入旧楼，以三下敲击作结尾钩子\n\n你回一句「确认」，我就按这个提案生成初稿（冷峻写实、9:16、默认短剧时长）。",
+      "events": [
+        {
+          "type": "model_usage",
+          "run_id": "696a5fb161054da995d307f11edfe53a",
+          "input_tokens": 4995,
+          "output_tokens": 49,
+          "duration_ms": 842
+        },
+        {
+          "type": "tool_call",
+          "name": "load_skill",
+          "args": "{\"name\": \"script-generation\"}",
+          "run_id": "696a5fb161054da995d307f11edfe53a",
+          "tool_schema_count": 21,
+          "context_chars": 3225
+        },
+        {
+          "type": "tool_result",
+          "name": "load_skill",
+          "summary": "# 初稿生成流程 ## 开始前 - 先检查当前作品和原文是否存在；没有作品时先问清作品标题与原文，再创建。 - 生成方向、集数、单集时长、视觉风格或画幅存在未决分叉时，用 `ask_user_choice` 一次问清；不要自行替作者决定。 - **原文是文言文/半文言时（如《聊斋志异》《史记》、唐宋传奇；特征：之乎者…",
+          "run_id": "696a5fb161054da995d307f11edfe53a",
+          "duration_ms": 1,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "696a5fb161054da995d307f11edfe53a",
+          "input_tokens": 6180,
+          "output_tokens": 46,
+          "duration_ms": 681
+        },
+        {
+          "type": "tool_call",
+          "name": "get_status",
+          "args": "{\"project_id\": \"proj_80252ff0557d\"}",
+          "run_id": "696a5fb161054da995d307f11edfe53a",
+          "tool_schema_count": 23,
+          "context_chars": 4558
+        },
+        {
+          "type": "tool_result",
+          "name": "get_status",
+          "summary": "【剧本】还没有版本，需要先生成初稿。 【镜头】还没有镜头方案，需要先拆解。 【合成】还没合成过。",
+          "run_id": "696a5fb161054da995d307f11edfe53a",
+          "duration_ms": 8,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "696a5fb161054da995d307f11edfe53a",
+          "input_tokens": 6268,
+          "output_tokens": 79,
+          "duration_ms": 960
+        },
+        {
+          "type": "tool_call",
+          "name": "read_source",
+          "args": "{\"project_id\": \"proj_80252ff0557d\", \"start\": 0, \"chars\": 4000}",
+          "run_id": "696a5fb161054da995d307f11edfe53a",
+          "tool_schema_count": 23,
+          "context_chars": 4623
+        },
+        {
+          "type": "tool_result",
+          "name": "read_source",
+          "summary": "《Agent评测-agent_skill_before_generation》原文共 59 字。以下是第 0~59 字（已到末尾）： ——— 第一章 雨夜。林然在旧楼门前发现一把刻着数字十四的铜钥匙。他推开铁门，听见楼上传来三下敲击。邻居说这栋楼已经空了十年。 ——— 继续读请把 start 设为 59。",
+          "run_id": "696a5fb161054da995d307f11edfe53a",
+          "duration_ms": 1,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "696a5fb161054da995d307f11edfe53a",
+          "input_tokens": 6447,
+          "output_tokens": 89,
+          "duration_ms": 776
+        },
+        {
+          "type": "tool_call",
+          "name": "plan_story",
+          "args": "{\"project_id\": \"proj_80252ff0557d\", \"notes\": \"风格冷峻写实，画幅 9:16，按默认短剧时长；用户要求直接生成，不再追问方向\"}",
+          "run_id": "696a5fb161054da995d307f11edfe53a",
+          "tool_schema_count": 23,
+          "context_chars": 4798
+        },
+        {
+          "type": "tool_result",
+          "name": "plan_story",
+          "summary": "【理解卡】林然雨夜在旧楼门前发现刻着十四的铜钥匙；楼上传来三下敲击，邻居说旧楼已空十年。核心悬念是空楼里的敲击声。 【分集提案】第 1 集：发现钥匙、进入旧楼、以三下敲击作结尾钩子。 （提案已存为待确认状态。请把理解卡和分集提案展示给用户；只有用户在下一轮明确确认后，才可调用 confirm_story_plan 并…",
+          "run_id": "696a5fb161054da995d307f11edfe53a",
+          "duration_ms": 0,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "696a5fb161054da995d307f11edfe53a",
+          "input_tokens": 6664,
+          "output_tokens": 205,
+          "duration_ms": 1604
+        }
+      ],
+      "latency_ms": 4994,
+      "usage": {
+        "input_tokens": 30554,
+        "output_tokens": 468,
+        "estimated_usd_peak": 0.009728,
+        "estimated_cny_buffered": 0.0778
+      }
+    }
+  ],
+  "media_generation": "disabled; video/image/audio tools omitted or stubbed"
+}

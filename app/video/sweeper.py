@@ -46,9 +46,8 @@ def resume_orphans(
 
     逐个任务的处理：
       1. 内存里已经在盯 → 跳过（幂等，不重复挂线程）；
-      2. 没有 external_task_id → **判失败**。说明进程死在「提交」与「拿到任务号」
-         之间，服务商那边根本没有这条任务，无从接管。明说比让它永远转圈好；
-      3. 服务商配置不可用（key 被删了）→ 判失败并说明，不要静默卡住；
+      2. 没有任务号 → 提交结果未知（旧版本曾把提交中写成 pending）；
+      3. 服务商配置不可用 → 保留任务号和在途状态，等待配置恢复；
       4. 其余 → 挂回轮询线程。
     """
     if store is None or manager is None:
@@ -75,7 +74,8 @@ def resume_orphans(
             continue
         if not job.external_task_id:
             counts["dropped"] += 1
-            _fail(store, job.id, "进程重启，且任务没有服务商任务号（提交未完成），请重新提交")
+            store.update_video_job(job.id, status="submission_unknown", error_message=
+                "提交结果未知，服务商可能已接单或扣费，请先核对服务商任务，避免重复提交")
             continue
         try:
             provider = resolve_provider(job.provider)
@@ -85,7 +85,7 @@ def resume_orphans(
             err = "服务商未配置或已停用"
         if provider is None:
             counts["dropped"] += 1
-            _fail(store, job.id, f"无法接管任务：{err}")
+            store.update_video_job(job.id, error_message=f"无法查询服务商任务，请恢复配置：{err}")
             continue
         if manager.attach(job.id, provider, job.external_task_id, status=job.status or "generating"):
             counts["attached"] += 1
@@ -94,15 +94,6 @@ def resume_orphans(
         else:
             counts["already"] += 1
     return counts
-
-
-def _fail(store: Any, job_id: str, reason: str) -> None:
-    try:
-        store.update_video_job(
-            job_id, status="failed", error_message=reason,
-        )
-    except Exception as e:  # noqa: BLE001
-        log.warning("标记任务 %s 失败时出错：%s", job_id, e)
 
 
 def start_sweeper(

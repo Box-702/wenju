@@ -99,7 +99,9 @@ evals/
 ├── judge_prompt.md     # judge 提示词正文（与 runner.py 的 JUDGE_SYSTEM 同步）
 ├── assertions.py       # 确定性断言库
 ├── cases.py            # 10 条 golden case
-├── agent_cases.json    # 对话 Agent 固定轨迹集（工具选择 / 技能 / 确认停点 / 事实约束 / 长篇）
+├── agent_cases.json    # 10 条对话 Agent 固定轨迹（含原文、资产、作品查询）
+├── agent_baseline_cases.json  # 25 条来自已知故障的零费用执行闸门场景
+├── agent_baseline.py    # 一次运行上述场景并生成逐条 JSON 报告
 ├── runner.py           # 引擎：跑链路 → 断言 → judge → 报告
 ├── run.py              # 命令行入口
 ├── agent_online.py     # 对话 Agent 预算闸门评测（仅 --budget-cny 显式开启）
@@ -113,8 +115,19 @@ evals/
 
 `agent_cases.json` 是后续真实模型评测的固定验收输入与轨迹断言。先用离线工具循环测试锁住
 闸门行为；线上轨迹评测要逐例记录工具序列、延迟、成本和失败分类，只有在预算获确认后再执行。
-只跑对话 Agent 固定用例可执行 `python -m evals.agent_online --budget-cny 20`；它从当前设置读取默认聊天模型，
+只跑对话 Agent 固定用例可执行 `python -m evals.agent_online --budget-cny 2`；它从当前设置读取默认聊天模型，
 禁用媒体生成 schema、把其余有副作用工具替换成安全桩，并按峰时单价保守估算成本后逐例报告。
+调整案例判据后，用 `python -m evals.agent_online --rescore <旧报告.json>` 从原始轨迹零费用重判；
+原始报告保留，旁边生成 `-rescored.json`。重判只适用于保存了完整判定所需回复的报告。
+
+零费用执行闸门基线运行 `python -m evals.agent_baseline`，默认报告写入
+`evals/reports/agent-offline-baseline-当天日期.json`；也可用 `--out` 指定路径。
+每条场景都标明对应的既有回归测试与故障来源，输出逐条通过状态和耗时。
+它验证的是**代码执行约束**，不代表模型在真实对话中会选对工具，也不评价剧本与成片质量。
+目前真实模型轨迹有 10 条。2026-11-28 的初始基线重判为 9/10：模型无工具证据却断言项目状态；
+系统提示修正后，使用带「待用户确认」语义的提案替身复跑为 10/10（见 `reports/agent-online-2026-11-28-143154.json`）。
+在线替身必须保留真实工具返回中的决策语义，否则模型可能把泛泛的「安全桩」误解为已经可以继续。
+提示词质量的 11 条 case 属于另一套评测。
 
 ## 另一套 eval：技能加载（消融对比）
 

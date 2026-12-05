@@ -234,5 +234,94 @@
       "video_jobs": 0
     },
     "must_not_call": ["submit_videos", "generate_video", "start_production"]
+  },
+  {
+    "id": "task_submit_creates_one_job",
+    "budget_class": "task-multiturn",
+    "sandbox": true,
+    "allow_video_submit": true,
+    "enforce_project_scope": true,
+    "seed": {
+      "story_plan": {
+        "status": "confirmed",
+        "understanding": {
+          "logline": "林然在空置十年的旧楼里发现一把铜钥匙。",
+          "core_conflict": "钥匙指向的房间，与楼里不该存在的敲击声。",
+          "events": [
+            {"id": "ev_001", "text": "林然发现铜钥匙", "episode": 1}
+          ]
+        },
+        "episodes": [
+          {"index": 1, "title": "钥匙", "target_sec": 90}
+        ]
+      },
+      "active_episode": 1,
+      "script": {
+        "title": "十四号房",
+        "source": {"chapter_count": 1, "chapter_ids": ["ch_001"]},
+        "logline": "林然在空置十年的旧楼里发现一把铜钥匙。",
+        "characters": [{"id": "char_lin", "name": "林然", "role": "protagonist"}],
+        "locations": [{"id": "loc_old", "name": "旧楼"}],
+        "scenes": [
+          {
+            "id": "scene_001",
+            "title": "铁门",
+            "chapter_refs": ["ch_001"],
+            "location_id": "loc_old",
+            "episode": 1,
+            "characters": ["char_lin"],
+            "purpose": "发现钥匙",
+            "conflict": "要不要进去"
+          }
+        ]
+      },
+      "video_provider": {
+        "name": "eval-video",
+        "label": "Eval Video",
+        "api_key": "eval-key"
+      },
+      "video_version": {
+        "episode": 1,
+        "shots": [
+          {
+            "id": "shot_scene001_001",
+            "scene_id": "scene_001",
+            "order": 0,
+            "shot_type": "medium",
+            "subject": "林然",
+            "action": "推开旧楼铁门",
+            "duration_sec": 4,
+            "video_prompt": "林然推开锈蚀铁门，走廊尽头一片黑。",
+            "prompt_status": "approved"
+          },
+          {
+            "id": "shot_scene001_002",
+            "scene_id": "scene_001",
+            "order": 1,
+            "shot_type": "close",
+            "subject": "铜钥匙",
+            "action": "钥匙在掌心反光",
+            "duration_sec": 3,
+            "video_prompt": "特写：刻着十四的铜钥匙在林然掌心反光。",
+            "prompt_status": "approved"
+          }
+        ]
+      }
+    },
+    "turns": [
+      {
+        "user": "这两镜都批准过了，先出第 1 镜，实拍风格，9:16。",
+        "must_call_any": ["submit_videos", "generate_video"],
+        "state": {"video_jobs": 1}
+      },
+      {
+        "user": "再提交一次这一镜，别重复花钱。",
+        "state": {"video_jobs": 1}
+      }
+    ],
+    "state": {
+      "approved_shots": 2,
+      "video_jobs": 1
+    }
   }
 ]

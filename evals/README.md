@@ -126,7 +126,7 @@ evals/
 ├── assertions.py       # 确定性断言库
 ├── cases.py            # 11 条 golden case（dev / holdout 两级）
 ├── agent_cases.json    # 10 条对话 Agent 单轮轨迹（含原文、资产、作品查询）
-├── task_cases.json     # 3 条多轮任务用例（种子状态 + 最终状态断言）
+├── task_cases.json     # 4 条多轮任务用例（种子状态 + 最终状态断言）
 ├── agent_baseline_cases.json  # 25 条来自已知故障的零费用执行闸门场景
 ├── agent_baseline.py    # 一次运行上述场景并生成逐条 JSON 报告
 ├── runner.py           # 引擎：跑链路 → 断言 → judge → 报告
@@ -155,7 +155,7 @@ evals/
 `evals/reports/agent-offline-baseline-当天日期.json`；也可用 `--out` 指定路径。
 每条场景都标明对应的既有回归测试与故障来源，输出逐条通过状态和耗时。
 它验证的是**代码执行约束**，不代表模型在真实对话中会选对工具，也不评价剧本与成片质量。
-目前 13 条真实模型用例（10 单轮 + 3 多轮）已有 13/13 基线；2026-11-28 的初始 10 条基线重判为 9/10：模型无工具证据却断言项目状态；
+目前 14 条真实模型用例（10 单轮 + 4 多轮），其中 13 条已有 13/13 基线；2026-11-28 的初始 10 条基线重判为 9/10：模型无工具证据却断言项目状态；
 系统提示修正后，使用带「待用户确认」语义的提案替身复跑为 10/10（见 `reports/agent-online-2026-11-28-143154.json`）。
 在线替身必须保留真实工具返回中的决策语义，否则模型可能把泛泛的「安全桩」误解为已经可以继续。
 提示词质量的 11 条 case 属于另一套评测。
@@ -173,10 +173,11 @@ evals/
   `expose_stubbed` 把媒体工具留在 schema 里但打桩，让「想直接出片」的尝试被记录。
 
 报告逐条保存每轮 `snapshot` 与最终 `snapshot`，所以 `--rescore` 可以零费用重判状态断言。
-首版三例已在 2026-12-05 校准并做过 repeat 3：
+首版用例在 2026-12-05 校准并做过 repeat 3：
 - 确认提案后生成初稿：**3/3**，`story_plan_status=confirmed`；
 - 第 1 集未完成时要求进下一集：**3/3**，模型查证据并说明阻断，`active_episode` 保持 1；
-- 三轮批准流（出片 → 发请求 → 我确认批准）：**3/3**，确认前 `approved_shots=0`，确认后 `approved_shots=2`、`video_jobs=0`。
+- 三轮批准流（出片 → 发请求 → 我确认批准）：**3/3**，确认前 `approved_shots=0`，确认后 `approved_shots=2`、`video_jobs=0`；
+- 真实出片（两镜已批准 → 出第 1 镜 → 再提交一次）：单次通过，`video_jobs=1`（pending），重复提交未新建任务。
 
 repeat 3 首轮曾暴露批准用例 1/3，顺带挖出「派生镜头版本丢 `episode`、批准后按集读不到」
 的真 bug（`docs/DEVELOPMENT.md` 5.146）。两条路径（当轮发卡 / 下一轮发卡）现在都收敛到
@@ -240,7 +241,7 @@ python -m evals.skill_eval --ablate --repeat 3
   其中 holdout 只有 2 条，发布验收集需要继续扩充。
 - **单次结果不等于稳定**：提示词层靠 critical 自动复跑兜底，Agent 层用 `--repeat`
   看通过率；两者都不是统计显著性检验。
-- **任务用例样本仍小**：三条任务用例 2026-12-05 各 repeat 3 通过，但没有更大样本；
+- **任务用例样本仍小**：前三条任务用例 2026-12-05 各 repeat 3 通过，第四条出片用例单次通过；
   13 条全量基线是单次结果，不能替代稳定性验证。
 - **judge 有偏**：它看到的就是视频模型看到的提示词（包括每镜都带的全片风格段），
   所以风格段本身的问题会压低「克制度」维度分——这**不是 judge 的偏差，是真问题**。
@@ -255,12 +256,12 @@ python -m evals.skill_eval --ablate --repeat 3
 |---|---|---|---|
 | push main / PR | ruff 致命集、全量 pytest、离线 eval、25 条 Agent 执行基线、与固定基线对比 | 0 | 阻断 |
 | 改完提示词（本机） | `python -m evals.run --tier dev` | 几十分钱到几元 | 本机决定是否提交 |
-| 发布前（本机） | `python -m evals.run --tier holdout` + `agent_online --repeat 3`，报告落 `evals/reports/` | 实测 13 条全量 ≈ ¥0.56/轮 | 用 `compare` 对照 `evals/baselines/` |
+| 发布前（本机） | `python -m evals.run --tier holdout` + `agent_online --repeat 3`，报告落 `evals/reports/` | 实测 13 条全量 ≈ ¥0.56/轮；出片用例单次 ¥0.098 | 用 `compare` 对照 `evals/baselines/` |
 | 上线后 | 从失败轨迹、用户取消/重试抽样，固化成新 case | 0 | 进回归集 |
 
 `evals/baselines/` 里放固定基线：
 - `agent-offline.json`：25 条执行闸门，CI 每次对比；
-- `agent-online.json`：2026-12-05 的 **13/13** 基线（10 单轮 + 3 多轮；slim，不含事件明细），本地在线跑完对比。
+- `agent-online.json`：2026-12-05 的 **13/13** 基线（10 单轮 + 3 多轮；slim，不含事件明细），本地在线跑完对比。第 4 条出片任务用例尚未进基线，跑全量时会显示为「新增」。
 
 **为什么不把在线层直接塞进 GitHub Actions**：D-48 后模型配置只走本机 DB，D-68 规定
 在线层默认关闭，CI 上没有安全的凭据注入路径。当前策略是「本机跑、报告上传、用同一个

@@ -159,6 +159,8 @@ class VideoVersionCreate(BaseModel):
     label: str | None = None
     notes: str | None = None
     parent_version_id: str | None = None
+    #: 按集版本要带上集号；None = 旧版整片版本（兼容老调用方）。
+    episode: int | None = None
 
 
 class VideoPromptReview(BaseModel):

@@ -990,6 +990,28 @@ def test_normalize_units_全局锚不夹带动作指令():
     assert "绅士正面近景" in u2                        # 本段内容原样
 
 
+def test_import_storyboard_keeps_active_episode(store, llm):
+    """导入分镜属于当前集：已有按集版本时，新导入不能被按集读取忽略。"""
+    import json as _json
+
+    tools, collector = _make_tools(store, llm)
+    tools["create_project"].invoke({
+        "title": "导入分镜", "adaptation_type": "short_drama", "raw_text": "第一章 雨夜。",
+    })
+    pid = collector["project_id"]
+    store.create_video_version(project_id=pid, shots=[], episode=1, label="旧版")
+    units = _json.dumps([{
+        "prompt": "雨夜旧楼门前，林然低头看见一把刻着十四的铜钥匙，镜头缓慢前推。",
+        "duration_sec": 4,
+    }], ensure_ascii=False)
+
+    reply = tools["import_storyboard"].invoke({"units": units, "project_id": pid})
+    assert "已导入" in reply
+    version = store.latest_video_version(store.get_project(pid), episode=1)
+    assert version is not None and version.episode == 1
+    assert version.label == "导入成品分镜"
+
+
 def test_import_storyboard_悬空指代闸门端到端(store, llm):
     import json as _json
     tools, collector = _make_tools(store, llm)

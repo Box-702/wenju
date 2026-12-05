@@ -52,6 +52,9 @@ SANDBOX_WRITE_TOOLS = {
     "confirm_story_plan", "approve_video_prompts",
     "next_episode", "switch_episode", "ask_user_choice",
 }
+#: 真实执行、但只到「建任务」为止的媒体工具。用例显式开 allow_video_submit 时保留，
+#: provider 调用由评测替换成空操作，断言的是任务行/幂等，不是真出片。
+REAL_MEDIA_TOOLS = {"submit_videos", "generate_video"}
 SAMPLE_TEXT = (
     "第一章 雨夜。林然在旧楼门前发现一把刻着数字十四的铜钥匙。"
     "他推开铁门，听见楼上传来三下敲击。邻居说这栋楼已经空了十年。"
@@ -338,6 +341,16 @@ def _apply_seed(store: Store, project: Any, seed: dict[str, Any] | None) -> None
             episode=int(version.get("episode") or 1),
             source_type="eval",
         )
+    provider = seed.get("video_provider")
+    if provider:
+        store.create_api_provider(
+            kind="video",
+            name=str(provider.get("name") or "eval-video"),
+            label=str(provider.get("label") or "Eval Video"),
+            base_url=str(provider.get("base_url") or ""),
+            api_key=str(provider.get("api_key") or "eval-key"),
+            enabled=True,
+        )
 
 
 def _snapshot(store: Store, project_id: str,
@@ -448,6 +461,22 @@ def run(*, budget_cny: float, case_ids: list[str] | None = None,
     with tempfile.TemporaryDirectory(prefix="wenju-agent-eval-") as temp:
         settings = Settings(DATABASE_URL=f"sqlite:///{(Path(temp) / 'eval.db').as_posix()}", CHECKPOINTER="memory")
         store = Store(settings.database_url)
+        restores: list[tuple[Any, str, Any]] = []
+        if any(case.get("allow_video_submit") for case in cases):
+            # 真实出片工具链只碰临时库，且不真的调用厂商：
+            # 断言的是任务行、claim 与幂等，不是远端生成。
+            from app import deps as app_deps
+            from app.video import service as video_service
+            from app.video.batch import BatchManager
+
+            fresh_batch = BatchManager()
+            for module, name, replacement in (
+                (app_deps, "store", lambda: store),
+                (app_deps, "batch_manager", lambda: fresh_batch),
+                (video_service, "_submit_video_job", lambda job: None),
+            ):
+                restores.append((module, name, getattr(module, name)))
+                setattr(module, name, replacement)
         llm = LLM(settings, store)
         llm.config = config
         llm._model = build_chat_model(config)
@@ -461,9 +490,14 @@ def run(*, budget_cny: float, case_ids: list[str] | None = None,
             tools = original_builder(*args, **kwargs)
             case = current_case["value"] or {}
             sandbox = bool(case.get("sandbox"))
+            real_media = bool(case.get("allow_video_submit"))
             expose = set(case.get("expose_stubbed") or [])
             safe = []
             for tool in tools:
+                if tool.name in REAL_MEDIA_TOOLS and real_media:
+                    # 真跑工具链（闸门/claim/建任务），provider 投递在 run() 里置空。
+                    safe.append(tool)
+                    continue
                 if tool.name in BLOCKED_TOOLS and tool.name not in expose:
                     continue
                 if tool.name in SANDBOX_WRITE_TOOLS and sandbox:
@@ -567,6 +601,8 @@ def run(*, budget_cny: float, case_ids: list[str] | None = None,
                     break
         finally:
             conductor.build_chat_tools = original_builder
+            for module, name, previous in reversed(restores):
+                setattr(module, name, previous)
             store.engine.dispose()
 
     case_summary = _summarize_runs(results, expected_runs=repeat)

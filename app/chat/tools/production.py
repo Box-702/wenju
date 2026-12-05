@@ -432,6 +432,7 @@ def build(ctx: ToolContext) -> list:
         version = store.create_video_version(
             project_id=p.id, shots=shot_dicts, source_type="agent",
             label="导入成品分镜", notes="逐字保留用户提供的提示词（import_storyboard）",
+            episode=store.get_active_episode(p.id),
         )
         n_units = len(parsed)
         total = sum(u["duration_sec"] for u in parsed)

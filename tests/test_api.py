@@ -583,3 +583,15 @@ def test_workspace_open_endpoint(client, tmp_path, monkeypatch):
     # 不存在的子目录 404
     r = client.post("/api/workspace/open", json={"sub": "没有这部"})
     assert r.status_code == 404
+
+
+def test_create_video_version_accepts_episode(client, store, sample_text):
+    """按集版本要通过 API 显式带集号；不带仍是旧版整片版本。"""
+    project = _import_project(client, sample_text)
+    created = client.post(
+        f"/api/projects/{project['id']}/video-versions",
+        json={"shots": [], "label": "第 2 集", "episode": 2},
+    )
+    assert created.status_code == 200, created.text
+    version = store.get_video_version(created.json()["id"])
+    assert version is not None and version.episode == 2

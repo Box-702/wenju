@@ -415,6 +415,7 @@ def create_video_version(project_id: str, payload: VideoVersionCreate) -> dict[s
         label=payload.label,
         notes=payload.notes,
         parent_version_id=payload.parent_version_id,
+        episode=payload.episode,
     )
     return {"id": v.id, "project_id": project_id, "created_at": v.created_at.isoformat()}
 

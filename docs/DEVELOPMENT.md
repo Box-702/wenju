@@ -2982,6 +2982,16 @@ ruff 绿了之后，「跑测试」又红：`ModuleNotFoundError: No module name
 > 假设是什么、怎么验、验出了什么、改了什么、改后效果如何、还欠什么。
 > 花钱轮必须记**实际花费 vs 预估**（校准 estimate_cost_real 的表价）。
 
+### T-66 真实出片任务用例与导入集号审计（2026-12-05，实付 ¥0.0981）
+
+- **假设**：出片工具链此前只验证到「没建任务」；用临时库 + provider 投递置空，可以零外部调用地断言「建一条任务、重复提交复用」；导入分镜与版本 API 的集号语义需要一并补齐。
+- **过程**：`agent_online` 增加 `allow_video_submit`（保留真实 `submit_videos` / `generate_video`，把 `_submit_video_job` 替换成空操作，并临时把 `app.deps.store` / `batch_manager` 指到评测库）；新增第 4 条任务用例（两镜已批准 → 出第 1 镜 → 再提交一次）；真调 1 次（¥0.0981）。同时审计 `import_storyboard` 与 `POST /video-versions`。
+- **发现的问题**：导入分镜丢 `episode`，已有按集版本时新导入不可见（5.147）；版本创建 API 没有 `episode` 字段。
+- **修改**：导入按当前集落库；API 增加可选 `episode` 并透传；补 3 条离线回归测试 + 1 条在线任务用例。
+- **效果**：在线用例 2 轮通过：turn1 `generate_video` → `video_jobs=1`（pending），turn2 模型查状态后拒绝重复提交，仍为 1。离线 **989 passed**、evals 24 passed/23 skipped、ruff 通过。
+- **费用**：预估约 ¥0.1，实际 **¥0.0981**。
+- **遗留**：14 条全量基线未重钉（现有基线仍是 13 条，case 4 会显示为新增）；新用例只跑单次，未 repeat 3；媒体投递是空操作，不验证真实厂商返回。
+
 ### T-65 13 条全量 online 基线（2026-12-05，实付 ¥0.5579）
 
 - **假设**：10 条单轮 + 3 条多轮一起跑能一次通过，作为本地逐条对比的固定基线；逐轮快照能保留结果层证据。
@@ -4792,3 +4802,10 @@ ruff 绿了之后，「跑测试」又红：`ModuleNotFoundError: No module name
 - **根因**：D-99 引入按集版本后，派生版本仍沿用旧写法 `create_video_version(...)` 不传 `episode`，新版本 `episode=None`；`latest_video_version(project, episode=N)` 在存在带集号版本时只认精确集号，会忽略这个新版本。批准、编辑提示词、台词修复、文字替换、挂素材、批量审阅六条派生路径都中招。
 - **解法**：所有从既有版本派生的调用补 `episode=version.episode`（API 批量审阅用 `current.episode`）；`detect_confirmation` 增加「发起/发出来/发出/发请求」否决词，避免把「先把批准请求发出来」当成用户确认；补回归测试覆盖批准后与改稿后都能按集读到新状态。
 - **涉及文件**：`app/chat/approvals.py` · `app/chat/tools/video.py` · `app/chat/tools/asset.py` · `app/api/video.py` · `tests/test_chat.py`。
+
+### 5.147 导入成品分镜丢了集号，已有按集版本时新导入不可见（2026-12-05）
+
+- **症状**：向已有第 1 集版本的作品导入成品分镜，导入回执成功，但按集读取（`latest_video_version(project, episode=1)`）仍返回旧版本；工作台看不到新导入的镜头。
+- **根因**：`import_storyboard` 新建版本时没传 `episode`，版本落成 `episode=None` 的旧式整片版本；`latest_video_version` 在存在带集号版本时只认精确集号，直接忽略它。与 5.146 同源，但这条是独立工具入口。
+- **解法**：导入版本按当前集落库（`store.get_active_episode`）；`POST /video-versions` 增加可选 `episode` 并透传，旧调用方不传仍保持整片版本兼容；补导入与 API 回归测试。
+- **涉及文件**：`app/chat/tools/production.py` · `app/api/schemas.py` · `app/api/video.py` · `tests/test_chat.py` · `tests/test_api.py`。

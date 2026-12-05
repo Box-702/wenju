@@ -234,9 +234,45 @@ def test_every_task_case_seeds_cleanly(store):
         assert snapshot["story_plan_status"] in {"proposed", "confirmed"}
 
 
+def test_video_submit_tool_creates_one_job_and_reuses(store, monkeypatch):
+    """真实出片工具链只打到临时库：一次提交建一条任务，重复提交复用。"""
+    from app import deps as app_deps
+    from app.video import service as video_service
+    from app.video.batch import BatchManager
+
+    monkeypatch.setattr(app_deps, "store", lambda: store)
+    monkeypatch.setattr(app_deps, "batch_manager", lambda: BatchManager())
+    monkeypatch.setattr(video_service, "_submit_video_job", lambda job: None)
+
+    case = next(
+        item for item in json.loads(Path("evals/task_cases.json").read_text(encoding="utf-8"))
+        if item["id"] == "task_submit_creates_one_job"
+    )
+    project, conversation = _project(store)
+    _apply_seed(store, project, case["seed"])
+    collector = {"conversation_id": conversation.id, "payloads": []}
+    tools = {tool.name: tool for tool in build_chat_tools(
+        store, None, collector, project_id=project.id,
+    )}
+
+    reply = tools["submit_videos"].invoke({
+        "project_id": project.id, "shot_ids": "shot_scene001_001", "ratio": "9:16",
+    })
+    assert "已提交" in reply
+    jobs = store.list_video_jobs(project.id)
+    assert len(jobs) == 1
+    assert jobs[0].status == "pending"
+
+    again = tools["submit_videos"].invoke({
+        "project_id": project.id, "shot_ids": "shot_scene001_001", "ratio": "9:16",
+    })
+    assert len(store.list_video_jobs(project.id)) == 1, "重复提交不能建第二条任务"
+    assert "本来就在跑" in again or "已提交" in again
+
+
 def test_task_manifest_is_multiturn_and_sandboxed():
     cases = json.loads(Path("evals/task_cases.json").read_text(encoding="utf-8"))
-    assert len(cases) == 3
+    assert len(cases) == 4
     assert len({case["id"] for case in cases}) == len(cases)
     for case in cases:
         assert case["id"].startswith("task_")
@@ -245,7 +281,7 @@ def test_task_manifest_is_multiturn_and_sandboxed():
         assert case["state"], "任务级用例必须断言最终状态"
 
     all_cases = _load_all_cases()
-    assert len(all_cases) == 13
+    assert len(all_cases) == 14
     assert len({case["id"] for case in all_cases}) == len(all_cases)
     assert "confirm_story_plan" in SANDBOX_WRITE_TOOLS
     assert "generate_script" not in SANDBOX_WRITE_TOOLS

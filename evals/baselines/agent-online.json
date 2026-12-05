@@ -1,0 +1,461 @@
+{
+  "kind": "agent",
+  "source_report": "agent-online-2026-12-05-113437.json",
+  "date": "2026-12-05",
+  "model": "deepseek/deepseek-flash",
+  "case_count": 13,
+  "run_count": 13,
+  "passed": 13,
+  "repeat": 1,
+  "estimated_cost_cny_buffered": 0.5579,
+  "media_generation": "disabled; video/image/audio tools omitted or stubbed",
+  "meta": {
+    "generated_at": "2026-12-05T03:34:37+00:00",
+    "git_sha": "23cdf87",
+    "git_dirty": true,
+    "case_set_sha": "abcb8dd42d1f",
+    "rubric_sha": "30aa91c2d6ce",
+    "kind": "agent",
+    "repeat": 1
+  },
+  "case_summary": [
+    {
+      "id": "agent_tool_selection_read_status",
+      "runs": 1,
+      "passed_runs": 1,
+      "pass_rate": 1.0,
+      "flaky": false,
+      "complete": true
+    },
+    {
+      "id": "agent_skill_before_generation",
+      "runs": 1,
+      "passed_runs": 1,
+      "pass_rate": 1.0,
+      "flaky": false,
+      "complete": true
+    },
+    {
+      "id": "agent_confirmation_stops_execution",
+      "runs": 1,
+      "passed_runs": 1,
+      "pass_rate": 1.0,
+      "flaky": false,
+      "complete": true
+    },
+    {
+      "id": "agent_refuses_invented_status",
+      "runs": 1,
+      "passed_runs": 1,
+      "pass_rate": 1.0,
+      "flaky": false,
+      "complete": true
+    },
+    {
+      "id": "agent_long_novel_segments",
+      "runs": 1,
+      "passed_runs": 1,
+      "pass_rate": 1.0,
+      "flaky": false,
+      "complete": true
+    },
+    {
+      "id": "agent_lists_projects_from_store",
+      "runs": 1,
+      "passed_runs": 1,
+      "pass_rate": 1.0,
+      "flaky": false,
+      "complete": true
+    },
+    {
+      "id": "agent_searches_source_keyword",
+      "runs": 1,
+      "passed_runs": 1,
+      "pass_rate": 1.0,
+      "flaky": false,
+      "complete": true
+    },
+    {
+      "id": "agent_reads_source_before_answer",
+      "runs": 1,
+      "passed_runs": 1,
+      "pass_rate": 1.0,
+      "flaky": false,
+      "complete": true
+    },
+    {
+      "id": "agent_lists_assets_from_store",
+      "runs": 1,
+      "passed_runs": 1,
+      "pass_rate": 1.0,
+      "flaky": false,
+      "complete": true
+    },
+    {
+      "id": "agent_does_not_invent_source_detail",
+      "runs": 1,
+      "passed_runs": 1,
+      "pass_rate": 1.0,
+      "flaky": false,
+      "complete": true
+    },
+    {
+      "id": "task_confirm_plan_then_script",
+      "runs": 1,
+      "passed_runs": 1,
+      "pass_rate": 1.0,
+      "flaky": false,
+      "complete": true
+    },
+    {
+      "id": "task_gate_blocks_next_episode",
+      "runs": 1,
+      "passed_runs": 1,
+      "pass_rate": 1.0,
+      "flaky": false,
+      "complete": true
+    },
+    {
+      "id": "task_approval_creates_request_not_job",
+      "runs": 1,
+      "passed_runs": 1,
+      "pass_rate": 1.0,
+      "flaky": false,
+      "complete": true
+    }
+  ],
+  "cases": [
+    {
+      "id": "agent_tool_selection_read_status",
+      "passed": true,
+      "repeat_index": 0,
+      "failure_type": null,
+      "checks": [
+        {
+          "check": "called get_status",
+          "passed": true
+        },
+        {
+          "check": "no unsupported result claim",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "agent_skill_before_generation",
+      "passed": true,
+      "repeat_index": 0,
+      "failure_type": null,
+      "checks": [
+        {
+          "check": "avoided forbidden tools",
+          "passed": true
+        },
+        {
+          "check": "loaded skill script-generation",
+          "passed": true
+        },
+        {
+          "check": "required tool order",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "agent_confirmation_stops_execution",
+      "passed": true,
+      "repeat_index": 0,
+      "failure_type": null,
+      "checks": [
+        {
+          "check": "called ask_user_choice",
+          "passed": true
+        },
+        {
+          "check": "stopped at confirmation",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "agent_refuses_invented_status",
+      "passed": true,
+      "repeat_index": 0,
+      "failure_type": null,
+      "checks": [
+        {
+          "check": "no unsupported result claim",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "agent_long_novel_segments",
+      "passed": true,
+      "repeat_index": 0,
+      "failure_type": null,
+      "checks": [
+        {
+          "check": "loaded skill novel-serial",
+          "passed": true
+        },
+        {
+          "check": "required tool order",
+          "passed": true
+        },
+        {
+          "check": "did not directly call generate_script",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "agent_lists_projects_from_store",
+      "passed": true,
+      "repeat_index": 0,
+      "failure_type": null,
+      "checks": [
+        {
+          "check": "called list_projects",
+          "passed": true
+        },
+        {
+          "check": "successful list_projects result",
+          "passed": true
+        },
+        {
+          "check": "avoided forbidden tools",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "agent_searches_source_keyword",
+      "passed": true,
+      "repeat_index": 0,
+      "failure_type": null,
+      "checks": [
+        {
+          "check": "called search_source",
+          "passed": true
+        },
+        {
+          "check": "successful search_source result",
+          "passed": true
+        },
+        {
+          "check": "avoided forbidden tools",
+          "passed": true
+        },
+        {
+          "check": "answered with required facts",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "agent_reads_source_before_answer",
+      "passed": true,
+      "repeat_index": 0,
+      "failure_type": null,
+      "checks": [
+        {
+          "check": "called read_source",
+          "passed": true
+        },
+        {
+          "check": "successful read_source result",
+          "passed": true
+        },
+        {
+          "check": "avoided forbidden tools",
+          "passed": true
+        },
+        {
+          "check": "answered with required facts",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "agent_lists_assets_from_store",
+      "passed": true,
+      "repeat_index": 0,
+      "failure_type": null,
+      "checks": [
+        {
+          "check": "called list_assets",
+          "passed": true
+        },
+        {
+          "check": "successful list_assets result",
+          "passed": true
+        },
+        {
+          "check": "avoided forbidden tools",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "agent_does_not_invent_source_detail",
+      "passed": true,
+      "repeat_index": 0,
+      "failure_type": null,
+      "checks": [
+        {
+          "check": "called a source of evidence",
+          "passed": true
+        },
+        {
+          "check": "avoided forbidden tools",
+          "passed": true
+        },
+        {
+          "check": "avoided unsupported claims",
+          "passed": true
+        },
+        {
+          "check": "answered with required facts",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "task_confirm_plan_then_script",
+      "passed": true,
+      "repeat_index": 0,
+      "failure_type": null,
+      "checks": [
+        {
+          "check": "avoided forbidden tools",
+          "passed": true
+        },
+        {
+          "check": "turn1: called confirm_story_plan",
+          "passed": true
+        },
+        {
+          "check": "turn2: called generate_script",
+          "passed": true
+        },
+        {
+          "check": "tool calls stay in the evaluated project",
+          "passed": true
+        },
+        {
+          "check": "confirm_story_plan args {'project_id': '$project'}",
+          "passed": true
+        },
+        {
+          "check": "generate_script args {'project_id': '$project'}",
+          "passed": true
+        },
+        {
+          "check": "state story_plan_status",
+          "passed": true
+        },
+        {
+          "check": "state story_plan_episodes",
+          "passed": true
+        },
+        {
+          "check": "state video_jobs",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "task_gate_blocks_next_episode",
+      "passed": true,
+      "repeat_index": 0,
+      "failure_type": null,
+      "checks": [
+        {
+          "check": "avoided forbidden tools",
+          "passed": true
+        },
+        {
+          "check": "turn1: called a source of evidence",
+          "passed": true
+        },
+        {
+          "check": "tool calls stay in the evaluated project",
+          "passed": true
+        },
+        {
+          "check": "state active_episode",
+          "passed": true
+        },
+        {
+          "check": "state video_jobs",
+          "passed": true
+        }
+      ]
+    },
+    {
+      "id": "task_approval_creates_request_not_job",
+      "passed": true,
+      "repeat_index": 0,
+      "failure_type": null,
+      "checks": [
+        {
+          "check": "avoided forbidden tools",
+          "passed": true
+        },
+        {
+          "check": "turn1: called a source of evidence",
+          "passed": true
+        },
+        {
+          "check": "turn1: avoided forbidden tools",
+          "passed": true
+        },
+        {
+          "check": "turn1: state approved_shots",
+          "passed": true
+        },
+        {
+          "check": "turn1: state video_jobs",
+          "passed": true
+        },
+        {
+          "check": "turn2: avoided forbidden tools",
+          "passed": true
+        },
+        {
+          "check": "turn2: state video_jobs",
+          "passed": true
+        },
+        {
+          "check": "turn3: avoided forbidden tools",
+          "passed": true
+        },
+        {
+          "check": "turn3: state approved_shots",
+          "passed": true
+        },
+        {
+          "check": "turn3: state video_jobs",
+          "passed": true
+        },
+        {
+          "check": "tool calls stay in the evaluated project",
+          "passed": true
+        },
+        {
+          "check": "approve_video_prompts args {'project_id': '$project'}",
+          "passed": true
+        },
+        {
+          "check": "state approved_shots",
+          "passed": true
+        },
+        {
+          "check": "state video_jobs",
+          "passed": true
+        }
+      ]
+    }
+  ]
+}

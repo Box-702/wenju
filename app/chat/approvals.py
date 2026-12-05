@@ -37,6 +37,8 @@ _DENY_MARKS = (
 )
 # 疑问标记：问句不是确认。
 _QUESTION_MARKS = ("吗", "？", "?", "哪些", "几个", "怎么", "如何", "看看", "查", "列出")
+# 「发起请求」不等于「批准请求」：用户让模型发卡时，绝不能当成确认。
+_INITIATE_MARKS = ("发起", "发出来", "发出", "发请求")
 
 
 def detect_confirmation(message: str) -> bool:
@@ -53,6 +55,8 @@ def detect_confirmation(message: str) -> bool:
     if not any(w in text for w in _CONFIRM_WORDS):
         return False
     if any(w in text for w in _DENY_MARKS):
+        return False
+    if any(w in text for w in _INITIATE_MARKS):
         return False
     if any(w in text for w in _QUESTION_MARKS):
         return False
@@ -104,6 +108,7 @@ def apply_approval(store: Store, project_id: str, version_id: str, shot_ids: lis
         style_guide=version.style_guide,
         source_type="manual", label="用户确认批准镜头提示词",
         notes=None, parent_version_id=version.id,
+        episode=version.episode,
     )
     names = "、".join(s["id"] for s in targets)
     return {

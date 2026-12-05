@@ -331,7 +331,7 @@ def build_asset_tools(ctx: ToolContext) -> list[Any]:
         new_version = ctx.store.create_video_version(
             project_id=p.id, shots=shots, style_guide=v.style_guide,
             source_type="manual", label="挂参考素材",
-            notes=f"asset:{aid}", parent_version_id=v.id,
+            notes=f"asset:{aid}", parent_version_id=v.id, episode=v.episode,
         )
         return f"已把素材 {aid} 挂到 {touched} 个镜头上（新镜头版本 {new_version.id}）。"
 

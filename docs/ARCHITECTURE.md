@@ -84,7 +84,12 @@ N2D/                          小说→成片直跑工作流（体检/批处理�
 evals/                        评测工具（不被 app/ 运行时反向依赖）
 ├── agent_baseline.py         25 条既有回归组成的零费用 Agent 执行闸门基线
 ├── agent_baseline_cases.json 场景、来源、测试目标的固定清单
-└── agent_online.py           10 条真实模型轨迹的显式付费评测及零费用重判
+├── agent_cases.json          10 条单轮轨迹用例
+├── task_cases.json           3 条多轮任务用例（种子状态 + 最终业务状态断言）
+├── agent_online.py           轨迹/任务评测：多轮、重复运行、沙箱真写临时库、零费用重判
+├── meta.py                   报告元数据：git sha / 用例指纹 / 量表指纹
+├── compare.py                报告对比：上一版通过、这一版失败即退化（可做 CI 门禁）
+└── baselines/                固定基线（CI 的离线闸门、本地在线对比）
 ```
 
 **体量分布**（实测约 3.7 万行 Python，越靠上越重业务；

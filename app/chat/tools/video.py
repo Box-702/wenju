@@ -379,7 +379,7 @@ def build(ctx: ToolContext) -> list:
         version = store.create_video_version(
             project_id=p.id, shots=shots, style_guide=v.style_guide,
             source_type="manual", label="对话中编辑镜头提示词",
-            notes=None, parent_version_id=v.id,
+            notes=None, parent_version_id=v.id, episode=v.episode,
         )
         tail = "（该镜头之前是已批准状态，编辑后需要重新走用户批准。）" if was_approved else ""
         return (f"已更新镜头 {target['id']} 的提示词（新镜头版本 {version.id}），"
@@ -430,7 +430,7 @@ def build(ctx: ToolContext) -> list:
         version = store.create_video_version(
             project_id=p.id, shots=shots, style_guide=v.style_guide,
             source_type="manual", label="台词一致性修复",
-            notes="；".join(rep.notes), parent_version_id=v.id,
+            notes="；".join(rep.notes), parent_version_id=v.id, episode=v.episode,
         )
         done = [d for d in rep.divergences]
         return (
@@ -464,6 +464,7 @@ def build(ctx: ToolContext) -> list:
             project_id=p.id, shots=shots, style_guide=v.style_guide,
             source_type="manual", label="提示词文字替换",
             notes=f"「{old_text[:40]}」→「{new_text[:40]}」", parent_version_id=v.id,
+            episode=v.episode,
         )
         return (
             f"已在 {len(changed)} 个镜头的提示词里完成替换（新镜头版本 {version.id}），"

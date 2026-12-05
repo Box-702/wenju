@@ -11,6 +11,9 @@
     # 只跑某几条 case
     python -m evals.run --cases dialogue_tension,single_pressure
 
+    # 只跑验收集（发布前用；调提示词时看 dev 集）
+    python -m evals.run --tier holdout
+
     # 目标视频 provider（决定提示词方言）；对话模型与产品同源（DB/BYOK，D-48）
     python -m evals.run --provider seedance --provider-label Seedance
 
@@ -32,6 +35,8 @@ from .runner import EvalRunner, build_eval_llm
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="提示词质量 eval")
     parser.add_argument("--cases", default="", help="只跑指定 case（逗号分隔的 case id）")
+    parser.add_argument("--tier", choices=["all", "dev", "holdout"], default="all",
+                        help="按用例层级过滤：dev=调提示词时看，holdout=发布前验收")
     parser.add_argument("--judge", action="store_true", help="额外跑 LLM judge 打分")
     parser.add_argument("--provider", default="minimax", help="目标视频 provider（决定提示词方言）")
     parser.add_argument("--provider-label", default="MiniMax")
@@ -46,6 +51,11 @@ def main(argv: list[str] | None = None) -> int:
         cases = [get_case(i) for i in ids]
     else:
         cases = list(ALL_CASES)
+        if args.tier != "all":
+            cases = [c for c in cases if c.tier == args.tier]
+    if not cases:
+        print(f"没有 tier={args.tier} 的 case", file=sys.stderr)
+        return 2
 
     try:
         llm = build_eval_llm()
@@ -58,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
 
     print(f"模型：{llm.config.provider if llm.config else '?'} / "
           f"{llm.config.model if llm.config else '?'}（温度 {llm.config.temperature if llm.config else '?'}）")
-    print(f"case 数：{len(cases)}｜judge：{'开' if args.judge else '关'}\n")
+    print(f"case 数：{len(cases)}｜层级：{args.tier}｜judge：{'开' if args.judge else '关'}\n")
 
     runner = EvalRunner(
         llm,

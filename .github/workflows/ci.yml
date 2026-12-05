@@ -10,9 +10,12 @@
 # eval 分两层，CI 只跑免费的那层：
 #   - eval-offline：不需要任何 key，验证断言库、judge 解析器、case 完整性，
 #     以及「用录制的真实产出跑断言」——锁住审计器不误报。**每次 push 都跑。**
+#   - 同一 job 还跑 25 条 Agent 执行闸门基线，并与 evals/baselines/ 的固定基线
+#     逐条对比：上一版通过、这一版失败即阻断。报告作为 artifact 上传。
 #   - 在线层（真实链路，11 case × 3 个工种，约 100+ 次模型调用、几十分钟）
 #     不进 CI：D-48 后模型配置只走本机 DB，CI 上没有可用配置；改完提示词
-#     在本地跑 `python -m evals.run`（付费动作，见 AGENTS.md）。
+#     在本地跑 `python -m evals.run`（付费动作，见 AGENTS.md），报告上传后
+#     用 `python -m evals.compare` 与固定基线对比（D-102）。
 # =====================================================================
 
 name: CI
@@ -73,6 +76,30 @@ jobs:
       # 在线层默认关闭（conftest 里 skip），这里再用 -m 显式排除，双保险。
       - name: 跑离线 eval
         run: uv run pytest evals -q -m "not online"
+
+      # 25 条既有回归组成的执行闸门基线：零模型调用、零媒体调用。
+      - name: 跑 Agent 执行闸门基线
+        run: uv run python -m evals.agent_baseline --out evals/reports/agent-offline-baseline-ci.json
+
+      # 逐条对比固定基线：上一版通过、这一版失败 = 退化，直接标红。
+      # --strict 同时拦住「悄悄删用例」和「仍有失败」。
+      - name: 对比固定基线
+        run: >-
+          uv run python -m evals.compare
+          --baseline evals/baselines/agent-offline.json
+          --current evals/reports/agent-offline-baseline-ci.json
+          --strict
+          --json-out evals/reports/compare-ci.json
+
+      - name: 上传评测报告
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: eval-reports
+          path: |
+            evals/reports/agent-offline-baseline-ci.json
+            evals/reports/compare-ci.json
+          if-no-files-found: ignore
 
 
   frontend:

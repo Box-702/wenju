@@ -358,6 +358,8 @@ pytest evals -q                  # 默认只跑离线层：24 条、1–2 秒、
 pytest evals -q --online         # 显式打开 L1/L2 在线层（真调模型、几十分钟）
 
 python -m evals.skill_eval --ablate --repeat 3   # 技能加载 eval（消融对比）
+python -m evals.run --tier holdout               # 发布前只跑验收集
+python -m evals.compare --baseline evals/baselines/agent-offline.json --current <报告>  # 逐条对比，退化非零退出
 ```
 
 它已经抓到过三个真问题：审计器对真实提示词 4/4 误报「一镜多运镜」、

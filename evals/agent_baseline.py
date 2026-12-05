@@ -16,6 +16,8 @@ from collections import Counter
 from datetime import date
 from pathlib import Path
 
+from .meta import collect_meta
+
 ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = Path(__file__).with_name("agent_baseline_cases.json")
 
@@ -65,6 +67,7 @@ def run(*, out: Path) -> dict:
             results.append({**case, **result})
         counts = Counter(result["status"] for result in results)
         report = {
+            "meta": collect_meta(kind="offline_code_invariants"),
             "date": date.today().isoformat(),
             "kind": "offline_code_invariants",
             "model_calls": 0,

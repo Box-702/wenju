@@ -2982,6 +2982,45 @@ ruff 绿了之后，「跑测试」又红：`ModuleNotFoundError: No module name
 > 假设是什么、怎么验、验出了什么、改了什么、改后效果如何、还欠什么。
 > 花钱轮必须记**实际花费 vs 预估**（校准 estimate_cost_real 的表价）。
 
+### T-65 13 条全量 online 基线（2026-12-05，实付 ¥0.5579）
+
+- **假设**：10 条单轮 + 3 条多轮一起跑能一次通过，作为本地逐条对比的固定基线；逐轮快照能保留结果层证据。
+- **过程**：`python -m evals.agent_online --budget-cny 0.75`，13 条各跑 1 次（无 repeat）。
+- **结果**：**13/13**，首轮估算 **¥0.5579**（预算 ¥0.75，未超）。三条任务用例均通过：提案确认 2 轮、按集闸门 1 轮、批准流 3 轮。
+- **修改**：从 `reports/agent-online-2026-12-05-113437.json` 生成 `evals/baselines/agent-online.json`（slim：model / meta / case_summary / 逐条状态，不含事件明细），替换 2026-11-28 的 10 条基线；用 `compare --strict` 自比 0 退化。
+- **费用**：预估 ¥0.5–0.6，实际 **¥0.5579**。
+- **遗留**：基线是单次运行，不能代表稳定性（批准用例此前 repeat 3 才稳定）；基线 `meta.git_dirty=true`（跑的时候工作区有未提交改动），提交后如需清洁基线应重跑一次；模型或提示词变更后要重钉。
+
+### T-64 任务用例 repeat 3：暴露按集状态 bug 与误确认（2026-12-05，实付 ¥1.0009）
+
+- **假设**：单次 3/3 不代表稳定；重复跑能暴露模型路径差异与状态层缺陷。
+- **过程**：三条任务用例各跑 3 次（¥0.4947）：提案确认 3/3、按集闸门 3/3、批准用例 **1/3**。失败轨迹两次只调 `get_status` 后反问「要我现在发起批准请求吗」。把批准用例改成两轮、复跑 3 次（¥0.2243）仍 1/3：第 2 轮被确定性确认路径接管，回复说「已批准 2 个镜头」但快照 `approved_shots=0`，由此定位到派生版本丢 `episode` 的真 bug（5.146），同时发现 `detect_confirmation` 会把「先把批准请求发出来」误判为确认。
+- **发现的问题**：① 六条派生版本路径丢集号，批准/改稿后的状态对按集读取不可见；② 确认检测把「发起请求」当「批准」；③ 单轮判据把「先问再发卡」直接判失败，掩盖了真实的两轮产品流程。
+- **修改**：修 6 条 `create_video_version` 调用补 `episode`；确认检测加「发起/发出来/发出/发请求」否决词；任务评测支持逐轮 `snapshot`；批准用例改成三轮（直接出片 → 发请求 → 我确认批准），第一轮只断言「未批准、未出片」。
+- **效果**：批准用例 repeat 3 → **3/3**（¥0.2819）。两条路径都收敛：turn1 发卡或 turn1 先问、turn2 发卡，turn3 确认后 `approved_shots=2`、`pending_approval=false`、`video_jobs=0`，且新版本仍属第 1 集。旧 10 条单轮基线重判仍 **10/10**（0 费）。全量 **986 passed**、离线 eval 24 passed/23 skipped、ruff 致命集通过。
+- **费用**：本轮实付 **¥1.0009**（¥0.4947 + ¥0.2243 + ¥0.2819）；任务评测累计约 ¥1.2620。
+- **遗留**：提案/闸门用例目前也只跑到 repeat 3，样本仍小；13 条全量 online 基线未重跑、未钉；`import_storyboard` 与 `POST /video-versions` 的 episode 语义未审；视频任务真实创建仍未覆盖。
+
+### T-63 任务级评测：多轮 + 最终状态断言（2026-12-05，实付 ¥0.2611）
+
+- **假设**：只断言工具名的轨迹评测会放过「确认前写入」「根本没写入」「改错作品」；用临时库种子状态 + 快照 + 参数断言，能拿到结果层证据。
+- **过程**：扩展 `agent_online` 支持 `turns` / `seed` / `state` / `tool_args`；放行 5 个纯 DB 写工具；新增 3 条任务用例；离线直接用 `build_chat_tools` 调用 `confirm_story_plan` / `approve_video_prompts` / `next_episode` 核对快照。随后真调 3 条任务用例（预算 ¥0.5）。
+- **发现的问题**：首轮 1/3。① 闸门用例只调 `get_episode_status` / `get_status`、没调 `next_episode`——但模型据实说明阻断、`active_episode` 未推进，原判据过严；② 批准用例只种了镜头版本、没种剧本版本（不可达状态），模型据 `get_status`「还没有剧本」合理拒绝出片；③ 旧 harness 的副作用全桩，确实测不到「状态有没有被错误推进」。
+- **修改**：闸门用例改为 `must_call_any: [next_episode, get_episode_status]`（要求查证据，不强制那条路）；批准用例补种第 1 集剧本；复跑 2 条。
+- **效果**：首轮 1/3（¥0.1497）→ 旧轨迹重判后闸门用例通过（0 费）→ 复跑 2/2（¥0.1114），最终 **3/3**（当时只跑单次；后续 repeat 3 暴露批准用例 flaky，见 T-64）。批准用例证据：`pending_approval=true`、`pending_approval_shots=2`、`approved_shots=0`、`video_jobs=0`；闸门用例证据：`active_episode` 保持 1。旧 10 条单轮基线用新判定重判仍 **10/10**（0 费），确认 harness 改动没有改变既有判据。全量 **984 passed**、离线 eval 24 passed/23 skipped、ruff 致命集通过。
+- **费用**：预估 ¥0.1–0.2，实际 **¥0.2611**（首轮 ¥0.1497 + 复跑 ¥0.1114）。超出上限约 30%，原因是每条任务用例含多轮状态查询与技能加载，不只是单次问答。
+- **遗留**：任务用例当时只跑单次；T-64 已补 repeat 3 并挖出按集状态 bug。视频任务真实创建未覆盖；13 条全量 online 基线未重跑、未钉。
+
+### T-62 评测报告版本化、逐条对比与 CI 免费闸门（2026-12-05，零花费）
+
+- **假设**：现有 eval 已经能跑，但报告不可比、CI 不跑 Agent 执行基线，所以「这次改动引入退化」只能靠人看；补元数据 + 对比 + 固定基线后，免费层就能自动拦住退化。
+- **过程**：新增 `evals/meta.py`（git sha / 用例指纹 / 量表指纹）与 `evals/compare.py`（prompt / agent / baseline 三类报告归一化、退化判定、`--strict`）；把 25 条 Agent 执行闸门基线纳入 CI，并与 `evals/baselines/agent-offline.json` 逐条对比；`agent_online` 增加 `--repeat` 与 `pass_rate/flaky`；提示词 case 增加 `tier`，`slow_threat` 与 `money_group` 标为 holdout。本地按 CI 顺序实跑：`agent_baseline` 25/25、compare 基线自比 0 退化。
+- **发现的问题**：旧报告没有任何版本字段，无法判断两份报告是否同一批用例；`evals/README.md` 写「10 条 case」，实际 `ALL_CASES` 是 11 条；Agent 在线评测的副作用工具仍是桩，只能断言轨迹、不能断言最终业务状态；在线层约 10 条实测 ¥0.37，可承受，但 CI 无安全注入路径。
+- **修改**：报告统一带 `meta`；CI eval-offline job 增加 baseline + compare + artifact；文档数字改为实测 11 条；把「结果层证据、多轮、在线 CI」写入遗留，不在本轮扩钱。
+- **效果**：`pytest tests -q` **975 passed**（新增 11 条对比/元数据测试）；`pytest evals -q` 24 passed、23 skipped；`agent_baseline` 25/25；`ruff --select E9,F63,F7,F82,B` 通过；零模型调用、零费用。
+- **费用**：预估 ¥0，实际 ¥0。
+- **遗留**：① `agent_online` 仍是「轨迹断言 + 桩」，没有临时库真实写入后的状态/参数断言；② 用例仍是单轮 `input`，没有多轮脚本；③ 在线层未进 CI（D-48/D-68），发布前仍需本机跑并人工上传报告；④ 提示词质量暂无固定基线——最近一次全量报告是 11/11 未通过（critical 39），不宜作为门禁基线；⑤ 按任务族统计成功率、P95 延迟、每成功任务成本尚未做。
+
 ### T-61 长上下文与重连接管离线验证（2026-12-03，零花费）
 
 - **假设**：超长中文摘要可能自溢出；页面断线重连后后台回复应仍可查询和停止。
@@ -4746,3 +4785,10 @@ ruff 绿了之后，「跑测试」又红：`ModuleNotFoundError: No module name
 - **根因**：`tests/conftest.py` 用 `tempfile.gettempdir()/wenju-test-<pid>` 钉 `WENJU_HOME`；Git Bash 下 TEMP/TMP 为 `/tmp` 时，Windows Python 的候选目录（`C:\WINDOWS\Temp`、`c:\temp`、`c:\tmp`、`\temp`、`\tmp`）全部不存在，最后回落到 `os.getcwd()`——pytest 从仓库根启动，家目录就落在仓库里；每跑一轮换一个 pid 就新开一个目录，且没有任何清扫。
 - **解法**：新增 `_test_home_root()`，逐个校验候选临时目录必须是绝对路径、可写、且不在仓库内，兜底 `%LOCALAPPDATA%\Temp` 与 `~/.cache`；会话级 `sweep_stale_test_leftovers` 增加仓库根 `wenju-test-*` / `pytest-of-*` 的 1 小时守卫清扫。验证：删掉 168 个旧目录后跑 `uv run pytest tests/test_source_style.py -q`（4 passed），仓库根零新增，`WENJU_HOME` 落在 `%LOCALAPPDATA%\Temp\wenju-test-75784`。
 - **涉及文件**：`tests/conftest.py`。
+
+### 5.146 按集批准/改稿后的新版本丢了 episode，按集读取仍看旧草稿（2026-12-05）
+
+- **症状**：任务级 eval 里用户确认批准后，回复说「已批准 2 个镜头」，快照却显示 `approved_shots=0`、`pending_approval=false`；按集状态与 `get_status` 也仍认为提示词未批准。
+- **根因**：D-99 引入按集版本后，派生版本仍沿用旧写法 `create_video_version(...)` 不传 `episode`，新版本 `episode=None`；`latest_video_version(project, episode=N)` 在存在带集号版本时只认精确集号，会忽略这个新版本。批准、编辑提示词、台词修复、文字替换、挂素材、批量审阅六条派生路径都中招。
+- **解法**：所有从既有版本派生的调用补 `episode=version.episode`（API 批量审阅用 `current.episode`）；`detect_confirmation` 增加「发起/发出来/发出/发请求」否决词，避免把「先把批准请求发出来」当成用户确认；补回归测试覆盖批准后与改稿后都能按集读到新状态。
+- **涉及文件**：`app/chat/approvals.py` · `app/chat/tools/video.py` · `app/chat/tools/asset.py` · `app/api/video.py` · `tests/test_chat.py`。

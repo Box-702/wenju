@@ -615,6 +615,7 @@ def review_video_prompt(
         label=label,
         notes=payload.note.strip() or None,
         parent_version_id=current.id,
+        episode=current.episode,
     )
     approved = sum(1 for shot in shots if shot.get("prompt_status") == "approved")
     needs_review = sum(
@@ -673,6 +674,7 @@ def bulk_review_video_prompts(
         label=labels[payload.decision],
         notes=payload.note.strip() or None,
         parent_version_id=current.id,
+        episode=current.episode,
     )
     summary = _prompt_summary(shots)
     return {

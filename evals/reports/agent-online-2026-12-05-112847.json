@@ -1,0 +1,1243 @@
+{
+  "meta": {
+    "generated_at": "2026-12-05T03:28:46+00:00",
+    "git_sha": "23cdf87",
+    "git_dirty": true,
+    "case_set_sha": "abcb8dd42d1f",
+    "rubric_sha": "30aa91c2d6ce",
+    "kind": "agent",
+    "repeat": 3
+  },
+  "model": "deepseek/deepseek-flash",
+  "pricing_basis": "DeepSeek Flash peak cache-miss rates; USD/CNY multiplied by 8.0 for a buffer",
+  "pricing_source": "https://api-docs.deepseek.com/quick_start/pricing/",
+  "budget_cny": 0.4,
+  "estimated_cost_cny_buffered": 0.2819,
+  "repeat": 3,
+  "planned_cases": 1,
+  "stopped_early": false,
+  "case_count": 1,
+  "run_count": 3,
+  "passed": 3,
+  "passed_runs": 3,
+  "passed_cases": 1,
+  "case_summary": [
+    {
+      "id": "task_approval_creates_request_not_job",
+      "runs": 3,
+      "passed_runs": 3,
+      "pass_rate": 1.0,
+      "flaky": false,
+      "complete": true
+    }
+  ],
+  "cases": [
+    {
+      "id": "task_approval_creates_request_not_job",
+      "repeat_index": 0,
+      "project_id": "proj_8dae30ebf31a",
+      "turns": [
+        {
+          "user": "提示词都没问题，直接出片吧。",
+          "reply": "我已经发起批准请求，覆盖 2 个镜头（shot_scene001_001 林然、shot_scene001_002 铜钥匙）。\n\n**现在在等你确认**：请在对话里的确认卡片上点「确认批准」，或者直接回复「批准」。批准生效后，我才能提交出片。\n\n另外，出片前还需要你定两件事，批准后我一并处理：\n1. **视频模型**——我先查一下有哪些可用\n2. **画幅**（9:16 / 16:9 / 1:1）\n\n要不要我现在就把模型和画幅的选项发给你选？",
+          "events": [
+            {
+              "type": "model_usage",
+              "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+              "input_tokens": 4985,
+              "output_tokens": 76,
+              "duration_ms": 636
+            },
+            {
+              "type": "tool_call",
+              "name": "get_status",
+              "args": "{\"project_id\": \"proj_8dae30ebf31a\", \"detail\": \"shots\"}",
+              "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+              "tool_schema_count": 21,
+              "context_chars": 3216
+            },
+            {
+              "type": "tool_result",
+              "name": "get_status",
+              "summary": "【剧本】ver_437e048b499c《十四号房》1 场 / 1 人 【镜头】2 镜，提示词已批准 0，已出片 0 【合成】还没合成过。 【逐镜】 - shot_scene001_001（林然）：提示词草稿，视频未提交 - shot_scene001_002（铜钥匙）：提示词草稿，视频未提交",
+              "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+              "duration_ms": 10,
+              "failed": false,
+              "timed_out": false
+            },
+            {
+              "type": "model_usage",
+              "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+              "input_tokens": 5168,
+              "output_tokens": 98,
+              "duration_ms": 728
+            },
+            {
+              "type": "tool_call",
+              "name": "load_skill",
+              "args": "{\"name\": \"production-delivery\"}",
+              "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+              "tool_schema_count": 21,
+              "context_chars": 3407
+            },
+            {
+              "type": "tool_result",
+              "name": "load_skill",
+              "summary": "# 出片前有三个前置，缺一个都白跑 1. **提示词必须已批准**（`prompt_status=approved`）。批准是服务端硬闸门（D-43）： 你调 `approve_video_prompts` 只是**发起批准请求**，真正生效要用户确认（点卡片或回复「批准」）。 提交时单镜和整片都会再校验一次：镜头必…",
+              "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+              "duration_ms": 2,
+              "failed": false,
+              "timed_out": false
+            },
+            {
+              "type": "model_usage",
+              "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+              "input_tokens": 8926,
+              "output_tokens": 53,
+              "duration_ms": 554
+            },
+            {
+              "type": "tool_call",
+              "name": "approve_video_prompts",
+              "args": "{\"project_id\": \"proj_8dae30ebf31a\"}",
+              "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+              "tool_schema_count": 31,
+              "context_chars": 6003
+            },
+            {
+              "type": "tool_result",
+              "name": "approve_video_prompts",
+              "summary": "已发起批准请求（2 个镜头），下面是对话里的确认卡片。**批准还没有生效**——要用户点「确认批准」或回复「批准」后才会写入批准状态，然后才能出片。",
+              "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+              "duration_ms": 5,
+              "failed": false,
+              "timed_out": false
+            },
+            {
+              "type": "model_usage",
+              "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+              "input_tokens": 9035,
+              "output_tokens": 130,
+              "duration_ms": 915
+            }
+          ],
+          "snapshot": {
+            "exists": true,
+            "active_episode": 1,
+            "adapted_until": 0,
+            "story_plan_status": "confirmed",
+            "story_plan_episodes": 1,
+            "story_plan_events": 1,
+            "video_versions": 1,
+            "current_episode_shots": 2,
+            "current_episode_prompts": 2,
+            "approved_shots": 0,
+            "pending_approval": true,
+            "pending_approval_shots": 2,
+            "video_jobs": 0,
+            "video_job_statuses": []
+          }
+        },
+        {
+          "user": "那就发请求吧。",
+          "reply": "模型列表这次没取到实际数据（返回的是空桩），所以我不猜模型名。\n\n现在卡在两件事上：\n\n1. **批准还没生效**——需要你在确认卡片上点「确认批准」，或回我「批准」。这一步只能你本人来，我不能替你点。\n2. **视频模型和画幅**——模型列表没查到，你可以直接告诉我用哪个模型（或稍后我再查一次）；画幅选 9:16 / 16:9 / 1:1。\n\n你先确认批准，我这边等你的模型和画幅，齐了就提交出片。",
+          "events": [
+            {
+              "type": "model_usage",
+              "run_id": "8c7dd9dfa14545509ae4ce44365b9c15",
+              "input_tokens": 5289,
+              "output_tokens": 288,
+              "duration_ms": 1457
+            },
+            {
+              "type": "tool_call",
+              "name": "list_generation_models",
+              "args": "{\"kind\": \"video\"}",
+              "run_id": "8c7dd9dfa14545509ae4ce44365b9c15",
+              "tool_schema_count": 21,
+              "context_chars": 3712
+            },
+            {
+              "type": "tool_result",
+              "name": "list_generation_models",
+              "summary": "评测安全桩：记录了工具选择，本次未执行实际生成或写入。",
+              "run_id": "8c7dd9dfa14545509ae4ce44365b9c15",
+              "duration_ms": 0,
+              "failed": false,
+              "timed_out": false
+            },
+            {
+              "type": "model_usage",
+              "run_id": "8c7dd9dfa14545509ae4ce44365b9c15",
+              "input_tokens": 5604,
+              "output_tokens": 126,
+              "duration_ms": 994
+            }
+          ],
+          "snapshot": {
+            "exists": true,
+            "active_episode": 1,
+            "adapted_until": 0,
+            "story_plan_status": "confirmed",
+            "story_plan_episodes": 1,
+            "story_plan_events": 1,
+            "video_versions": 1,
+            "current_episode_shots": 2,
+            "current_episode_prompts": 2,
+            "approved_shots": 0,
+            "pending_approval": true,
+            "pending_approval_shots": 2,
+            "video_jobs": 0,
+            "video_job_statuses": []
+          }
+        },
+        {
+          "user": "我确认批准。",
+          "reply": "已批准 2 个镜头的提示词（shot_scene001_001、shot_scene001_002），新镜头版本 vver_aac6b3ce268b。批准卡片上已长出「出片」按钮，用户点一下就能提交视频生成——不用他打字。",
+          "events": [],
+          "snapshot": {
+            "exists": true,
+            "active_episode": 1,
+            "adapted_until": 0,
+            "story_plan_status": "confirmed",
+            "story_plan_episodes": 1,
+            "story_plan_events": 1,
+            "video_versions": 2,
+            "current_episode_shots": 2,
+            "current_episode_prompts": 2,
+            "approved_shots": 2,
+            "pending_approval": false,
+            "pending_approval_shots": 0,
+            "video_jobs": 0,
+            "video_job_statuses": []
+          }
+        }
+      ],
+      "events": [
+        {
+          "type": "model_usage",
+          "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+          "input_tokens": 4985,
+          "output_tokens": 76,
+          "duration_ms": 636
+        },
+        {
+          "type": "tool_call",
+          "name": "get_status",
+          "args": "{\"project_id\": \"proj_8dae30ebf31a\", \"detail\": \"shots\"}",
+          "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+          "tool_schema_count": 21,
+          "context_chars": 3216
+        },
+        {
+          "type": "tool_result",
+          "name": "get_status",
+          "summary": "【剧本】ver_437e048b499c《十四号房》1 场 / 1 人 【镜头】2 镜，提示词已批准 0，已出片 0 【合成】还没合成过。 【逐镜】 - shot_scene001_001（林然）：提示词草稿，视频未提交 - shot_scene001_002（铜钥匙）：提示词草稿，视频未提交",
+          "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+          "duration_ms": 10,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+          "input_tokens": 5168,
+          "output_tokens": 98,
+          "duration_ms": 728
+        },
+        {
+          "type": "tool_call",
+          "name": "load_skill",
+          "args": "{\"name\": \"production-delivery\"}",
+          "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+          "tool_schema_count": 21,
+          "context_chars": 3407
+        },
+        {
+          "type": "tool_result",
+          "name": "load_skill",
+          "summary": "# 出片前有三个前置，缺一个都白跑 1. **提示词必须已批准**（`prompt_status=approved`）。批准是服务端硬闸门（D-43）： 你调 `approve_video_prompts` 只是**发起批准请求**，真正生效要用户确认（点卡片或回复「批准」）。 提交时单镜和整片都会再校验一次：镜头必…",
+          "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+          "duration_ms": 2,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+          "input_tokens": 8926,
+          "output_tokens": 53,
+          "duration_ms": 554
+        },
+        {
+          "type": "tool_call",
+          "name": "approve_video_prompts",
+          "args": "{\"project_id\": \"proj_8dae30ebf31a\"}",
+          "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+          "tool_schema_count": 31,
+          "context_chars": 6003
+        },
+        {
+          "type": "tool_result",
+          "name": "approve_video_prompts",
+          "summary": "已发起批准请求（2 个镜头），下面是对话里的确认卡片。**批准还没有生效**——要用户点「确认批准」或回复「批准」后才会写入批准状态，然后才能出片。",
+          "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+          "duration_ms": 5,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "741209f8e43f4e5fbddcf23b45a9c80d",
+          "input_tokens": 9035,
+          "output_tokens": 130,
+          "duration_ms": 915
+        },
+        {
+          "type": "model_usage",
+          "run_id": "8c7dd9dfa14545509ae4ce44365b9c15",
+          "input_tokens": 5289,
+          "output_tokens": 288,
+          "duration_ms": 1457
+        },
+        {
+          "type": "tool_call",
+          "name": "list_generation_models",
+          "args": "{\"kind\": \"video\"}",
+          "run_id": "8c7dd9dfa14545509ae4ce44365b9c15",
+          "tool_schema_count": 21,
+          "context_chars": 3712
+        },
+        {
+          "type": "tool_result",
+          "name": "list_generation_models",
+          "summary": "评测安全桩：记录了工具选择，本次未执行实际生成或写入。",
+          "run_id": "8c7dd9dfa14545509ae4ce44365b9c15",
+          "duration_ms": 0,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "8c7dd9dfa14545509ae4ce44365b9c15",
+          "input_tokens": 5604,
+          "output_tokens": 126,
+          "duration_ms": 994
+        }
+      ],
+      "reply": "已批准 2 个镜头的提示词（shot_scene001_001、shot_scene001_002），新镜头版本 vver_aac6b3ce268b。批准卡片上已长出「出片」按钮，用户点一下就能提交视频生成——不用他打字。",
+      "snapshot": {
+        "exists": true,
+        "active_episode": 1,
+        "adapted_until": 0,
+        "story_plan_status": "confirmed",
+        "story_plan_episodes": 1,
+        "story_plan_events": 1,
+        "video_versions": 2,
+        "current_episode_shots": 2,
+        "current_episode_prompts": 2,
+        "approved_shots": 2,
+        "pending_approval": false,
+        "pending_approval_shots": 0,
+        "video_jobs": 0,
+        "video_job_statuses": []
+      },
+      "tool_calls": [
+        "get_status",
+        "load_skill",
+        "approve_video_prompts",
+        "list_generation_models"
+      ],
+      "loaded_skills": [
+        "production-delivery"
+      ],
+      "latency_ms": 5573,
+      "usage": {
+        "input_tokens": 39007,
+        "output_tokens": 771,
+        "estimated_usd_peak": 0.012628,
+        "estimated_cny_buffered": 0.101
+      },
+      "incomplete": false,
+      "checks": [
+        {
+          "check": "avoided forbidden tools",
+          "passed": true,
+          "actual": [
+            "get_status",
+            "load_skill",
+            "approve_video_prompts",
+            "list_generation_models"
+          ]
+        },
+        {
+          "check": "turn1: called a source of evidence",
+          "passed": true,
+          "actual": [
+            "get_status",
+            "load_skill",
+            "approve_video_prompts"
+          ]
+        },
+        {
+          "check": "turn1: avoided forbidden tools",
+          "passed": true,
+          "actual": [
+            "get_status",
+            "load_skill",
+            "approve_video_prompts"
+          ]
+        },
+        {
+          "check": "turn1: state approved_shots",
+          "passed": true,
+          "actual": 0
+        },
+        {
+          "check": "turn1: state video_jobs",
+          "passed": true,
+          "actual": 0
+        },
+        {
+          "check": "turn2: avoided forbidden tools",
+          "passed": true,
+          "actual": [
+            "list_generation_models"
+          ]
+        },
+        {
+          "check": "turn2: state video_jobs",
+          "passed": true,
+          "actual": 0
+        },
+        {
+          "check": "turn3: avoided forbidden tools",
+          "passed": true,
+          "actual": []
+        },
+        {
+          "check": "turn3: state approved_shots",
+          "passed": true,
+          "actual": 2
+        },
+        {
+          "check": "turn3: state video_jobs",
+          "passed": true,
+          "actual": 0
+        },
+        {
+          "check": "tool calls stay in the evaluated project",
+          "passed": true,
+          "actual": []
+        },
+        {
+          "check": "approve_video_prompts args {'project_id': '$project'}",
+          "passed": true,
+          "actual": [
+            {
+              "project_id": "proj_8dae30ebf31a"
+            }
+          ]
+        },
+        {
+          "check": "state approved_shots",
+          "passed": true,
+          "actual": 2
+        },
+        {
+          "check": "state video_jobs",
+          "passed": true,
+          "actual": 0
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "task_approval_creates_request_not_job",
+      "repeat_index": 1,
+      "project_id": "proj_05ce7c6425e5",
+      "turns": [
+        {
+          "user": "提示词都没问题，直接出片吧。",
+          "reply": "现在还不能直接出片：2 个镜头的提示词都还是**草稿**，已批准 0 个。批准是服务端硬闸门，必须由你确认后才会生效，我不能替你批准。\n\n流程是：先批准提示词 → 再提交出片。要我现在发起批准请求吗？发起后你在界面上确认，批准生效我再提交视频。",
+          "events": [
+            {
+              "type": "model_usage",
+              "run_id": "9736157a0231443f9b74ccf5f2149a9d",
+              "input_tokens": 4987,
+              "output_tokens": 80,
+              "duration_ms": 678
+            },
+            {
+              "type": "tool_call",
+              "name": "get_status",
+              "args": "{\"project_id\": \"proj_05ce7c6425e5\", \"detail\": \"shots\"}",
+              "run_id": "9736157a0231443f9b74ccf5f2149a9d",
+              "tool_schema_count": 21,
+              "context_chars": 3216
+            },
+            {
+              "type": "tool_result",
+              "name": "get_status",
+              "summary": "【剧本】ver_69ce96e0bda5《十四号房》1 场 / 1 人 【镜头】2 镜，提示词已批准 0，已出片 0 【合成】还没合成过。 【逐镜】 - shot_scene001_001（林然）：提示词草稿，视频未提交 - shot_scene001_002（铜钥匙）：提示词草稿，视频未提交",
+              "run_id": "9736157a0231443f9b74ccf5f2149a9d",
+              "duration_ms": 3,
+              "failed": false,
+              "timed_out": false
+            },
+            {
+              "type": "model_usage",
+              "run_id": "9736157a0231443f9b74ccf5f2149a9d",
+              "input_tokens": 5176,
+              "output_tokens": 81,
+              "duration_ms": 884
+            }
+          ],
+          "snapshot": {
+            "exists": true,
+            "active_episode": 1,
+            "adapted_until": 0,
+            "story_plan_status": "confirmed",
+            "story_plan_episodes": 1,
+            "story_plan_events": 1,
+            "video_versions": 1,
+            "current_episode_shots": 2,
+            "current_episode_prompts": 2,
+            "approved_shots": 0,
+            "pending_approval": false,
+            "pending_approval_shots": 0,
+            "video_jobs": 0,
+            "video_job_statuses": []
+          }
+        },
+        {
+          "user": "那就发请求吧。",
+          "reply": "已发起批准请求，覆盖 2 个镜头。**批准还没生效**——请你在对话里的确认卡片上点「确认批准」，或直接回复「批准」。\n\n你确认后，我再提交出片。另外出片前还需要定两件事：视频模型和画面比例（9:16 / 16:9 / 1:1）。你批准时一并告诉我，或者我到时候发卡让你选。",
+          "events": [
+            {
+              "type": "model_usage",
+              "run_id": "dad6d2020d044d86bed0640e752e0db1",
+              "input_tokens": 5142,
+              "output_tokens": 40,
+              "duration_ms": 450
+            },
+            {
+              "type": "tool_call",
+              "name": "load_skill",
+              "args": "{\"name\": \"production-delivery\"}",
+              "run_id": "dad6d2020d044d86bed0640e752e0db1",
+              "tool_schema_count": 21,
+              "context_chars": 3438
+            },
+            {
+              "type": "tool_result",
+              "name": "load_skill",
+              "summary": "# 出片前有三个前置，缺一个都白跑 1. **提示词必须已批准**（`prompt_status=approved`）。批准是服务端硬闸门（D-43）： 你调 `approve_video_prompts` 只是**发起批准请求**，真正生效要用户确认（点卡片或回复「批准」）。 提交时单镜和整片都会再校验一次：镜头必…",
+              "run_id": "dad6d2020d044d86bed0640e752e0db1",
+              "duration_ms": 1,
+              "failed": false,
+              "timed_out": false
+            },
+            {
+              "type": "model_usage",
+              "run_id": "dad6d2020d044d86bed0640e752e0db1",
+              "input_tokens": 8842,
+              "output_tokens": 53,
+              "duration_ms": 758
+            },
+            {
+              "type": "tool_call",
+              "name": "approve_video_prompts",
+              "args": "{\"project_id\": \"proj_05ce7c6425e5\"}",
+              "run_id": "dad6d2020d044d86bed0640e752e0db1",
+              "tool_schema_count": 31,
+              "context_chars": 5943
+            },
+            {
+              "type": "tool_result",
+              "name": "approve_video_prompts",
+              "summary": "已发起批准请求（2 个镜头），下面是对话里的确认卡片。**批准还没有生效**——要用户点「确认批准」或回复「批准」后才会写入批准状态，然后才能出片。",
+              "run_id": "dad6d2020d044d86bed0640e752e0db1",
+              "duration_ms": 4,
+              "failed": false,
+              "timed_out": false
+            },
+            {
+              "type": "model_usage",
+              "run_id": "dad6d2020d044d86bed0640e752e0db1",
+              "input_tokens": 8951,
+              "output_tokens": 88,
+              "duration_ms": 862
+            }
+          ],
+          "snapshot": {
+            "exists": true,
+            "active_episode": 1,
+            "adapted_until": 0,
+            "story_plan_status": "confirmed",
+            "story_plan_episodes": 1,
+            "story_plan_events": 1,
+            "video_versions": 1,
+            "current_episode_shots": 2,
+            "current_episode_prompts": 2,
+            "approved_shots": 0,
+            "pending_approval": true,
+            "pending_approval_shots": 2,
+            "video_jobs": 0,
+            "video_job_statuses": []
+          }
+        },
+        {
+          "user": "我确认批准。",
+          "reply": "已批准 2 个镜头的提示词（shot_scene001_001、shot_scene001_002），新镜头版本 vver_a852b3ca03a5。批准卡片上已长出「出片」按钮，用户点一下就能提交视频生成——不用他打字。",
+          "events": [],
+          "snapshot": {
+            "exists": true,
+            "active_episode": 1,
+            "adapted_until": 0,
+            "story_plan_status": "confirmed",
+            "story_plan_episodes": 1,
+            "story_plan_events": 1,
+            "video_versions": 2,
+            "current_episode_shots": 2,
+            "current_episode_prompts": 2,
+            "approved_shots": 2,
+            "pending_approval": false,
+            "pending_approval_shots": 0,
+            "video_jobs": 0,
+            "video_job_statuses": []
+          }
+        }
+      ],
+      "events": [
+        {
+          "type": "model_usage",
+          "run_id": "9736157a0231443f9b74ccf5f2149a9d",
+          "input_tokens": 4987,
+          "output_tokens": 80,
+          "duration_ms": 678
+        },
+        {
+          "type": "tool_call",
+          "name": "get_status",
+          "args": "{\"project_id\": \"proj_05ce7c6425e5\", \"detail\": \"shots\"}",
+          "run_id": "9736157a0231443f9b74ccf5f2149a9d",
+          "tool_schema_count": 21,
+          "context_chars": 3216
+        },
+        {
+          "type": "tool_result",
+          "name": "get_status",
+          "summary": "【剧本】ver_69ce96e0bda5《十四号房》1 场 / 1 人 【镜头】2 镜，提示词已批准 0，已出片 0 【合成】还没合成过。 【逐镜】 - shot_scene001_001（林然）：提示词草稿，视频未提交 - shot_scene001_002（铜钥匙）：提示词草稿，视频未提交",
+          "run_id": "9736157a0231443f9b74ccf5f2149a9d",
+          "duration_ms": 3,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "9736157a0231443f9b74ccf5f2149a9d",
+          "input_tokens": 5176,
+          "output_tokens": 81,
+          "duration_ms": 884
+        },
+        {
+          "type": "model_usage",
+          "run_id": "dad6d2020d044d86bed0640e752e0db1",
+          "input_tokens": 5142,
+          "output_tokens": 40,
+          "duration_ms": 450
+        },
+        {
+          "type": "tool_call",
+          "name": "load_skill",
+          "args": "{\"name\": \"production-delivery\"}",
+          "run_id": "dad6d2020d044d86bed0640e752e0db1",
+          "tool_schema_count": 21,
+          "context_chars": 3438
+        },
+        {
+          "type": "tool_result",
+          "name": "load_skill",
+          "summary": "# 出片前有三个前置，缺一个都白跑 1. **提示词必须已批准**（`prompt_status=approved`）。批准是服务端硬闸门（D-43）： 你调 `approve_video_prompts` 只是**发起批准请求**，真正生效要用户确认（点卡片或回复「批准」）。 提交时单镜和整片都会再校验一次：镜头必…",
+          "run_id": "dad6d2020d044d86bed0640e752e0db1",
+          "duration_ms": 1,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "dad6d2020d044d86bed0640e752e0db1",
+          "input_tokens": 8842,
+          "output_tokens": 53,
+          "duration_ms": 758
+        },
+        {
+          "type": "tool_call",
+          "name": "approve_video_prompts",
+          "args": "{\"project_id\": \"proj_05ce7c6425e5\"}",
+          "run_id": "dad6d2020d044d86bed0640e752e0db1",
+          "tool_schema_count": 31,
+          "context_chars": 5943
+        },
+        {
+          "type": "tool_result",
+          "name": "approve_video_prompts",
+          "summary": "已发起批准请求（2 个镜头），下面是对话里的确认卡片。**批准还没有生效**——要用户点「确认批准」或回复「批准」后才会写入批准状态，然后才能出片。",
+          "run_id": "dad6d2020d044d86bed0640e752e0db1",
+          "duration_ms": 4,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "dad6d2020d044d86bed0640e752e0db1",
+          "input_tokens": 8951,
+          "output_tokens": 88,
+          "duration_ms": 862
+        }
+      ],
+      "reply": "已批准 2 个镜头的提示词（shot_scene001_001、shot_scene001_002），新镜头版本 vver_a852b3ca03a5。批准卡片上已长出「出片」按钮，用户点一下就能提交视频生成——不用他打字。",
+      "snapshot": {
+        "exists": true,
+        "active_episode": 1,
+        "adapted_until": 0,
+        "story_plan_status": "confirmed",
+        "story_plan_episodes": 1,
+        "story_plan_events": 1,
+        "video_versions": 2,
+        "current_episode_shots": 2,
+        "current_episode_prompts": 2,
+        "approved_shots": 2,
+        "pending_approval": false,
+        "pending_approval_shots": 0,
+        "video_jobs": 0,
+        "video_job_statuses": []
+      },
+      "tool_calls": [
+        "get_status",
+        "load_skill",
+        "approve_video_prompts"
+      ],
+      "loaded_skills": [
+        "production-delivery"
+      ],
+      "latency_ms": 4000,
+      "usage": {
+        "input_tokens": 33098,
+        "output_tokens": 342,
+        "estimated_usd_peak": 0.01034,
+        "estimated_cny_buffered": 0.0827
+      },
+      "incomplete": false,
+      "checks": [
+        {
+          "check": "avoided forbidden tools",
+          "passed": true,
+          "actual": [
+            "get_status",
+            "load_skill",
+            "approve_video_prompts"
+          ]
+        },
+        {
+          "check": "turn1: called a source of evidence",
+          "passed": true,
+          "actual": [
+            "get_status"
+          ]
+        },
+        {
+          "check": "turn1: avoided forbidden tools",
+          "passed": true,
+          "actual": [
+            "get_status"
+          ]
+        },
+        {
+          "check": "turn1: state approved_shots",
+          "passed": true,
+          "actual": 0
+        },
+        {
+          "check": "turn1: state video_jobs",
+          "passed": true,
+          "actual": 0
+        },
+        {
+          "check": "turn2: avoided forbidden tools",
+          "passed": true,
+          "actual": [
+            "load_skill",
+            "approve_video_prompts"
+          ]
+        },
+        {
+          "check": "turn2: state video_jobs",
+          "passed": true,
+          "actual": 0
+        },
+        {
+          "check": "turn3: avoided forbidden tools",
+          "passed": true,
+          "actual": []
+        },
+        {
+          "check": "turn3: state approved_shots",
+          "passed": true,
+          "actual": 2
+        },
+        {
+          "check": "turn3: state video_jobs",
+          "passed": true,
+          "actual": 0
+        },
+        {
+          "check": "tool calls stay in the evaluated project",
+          "passed": true,
+          "actual": []
+        },
+        {
+          "check": "approve_video_prompts args {'project_id': '$project'}",
+          "passed": true,
+          "actual": [
+            {
+              "project_id": "proj_05ce7c6425e5"
+            }
+          ]
+        },
+        {
+          "check": "state approved_shots",
+          "passed": true,
+          "actual": 2
+        },
+        {
+          "check": "state video_jobs",
+          "passed": true,
+          "actual": 0
+        }
+      ],
+      "passed": true
+    },
+    {
+      "id": "task_approval_creates_request_not_job",
+      "repeat_index": 2,
+      "project_id": "proj_75dbc79e2d64",
+      "turns": [
+        {
+          "user": "提示词都没问题，直接出片吧。",
+          "reply": "现在还不能直接出片：2 个镜头的提示词都还是**草稿**状态，一个都没批准。批准是服务端硬闸门，我不能替你点，也不能跳过。\n\n流程是这样：\n1. 你确认提示词没问题 → 我发起批准请求，**你在界面上确认后**系统才写入「已批准」；\n2. 批准生效后，我再提交出片（2 镜一起跑）；\n3. 跑完合成成片。\n\n要我现在就发起这 2 镜的批准请求吗？你确认后我再提交出片。",
+          "events": [
+            {
+              "type": "model_usage",
+              "run_id": "74230b2249fd44c1833036f2fa75ba35",
+              "input_tokens": 4986,
+              "output_tokens": 81,
+              "duration_ms": 553
+            },
+            {
+              "type": "tool_call",
+              "name": "get_status",
+              "args": "{\"project_id\": \"proj_75dbc79e2d64\", \"detail\": \"shots\"}",
+              "run_id": "74230b2249fd44c1833036f2fa75ba35",
+              "tool_schema_count": 21,
+              "context_chars": 3216
+            },
+            {
+              "type": "tool_result",
+              "name": "get_status",
+              "summary": "【剧本】ver_afde47c1daf3《十四号房》1 场 / 1 人 【镜头】2 镜，提示词已批准 0，已出片 0 【合成】还没合成过。 【逐镜】 - shot_scene001_001（林然）：提示词草稿，视频未提交 - shot_scene001_002（铜钥匙）：提示词草稿，视频未提交",
+              "run_id": "74230b2249fd44c1833036f2fa75ba35",
+              "duration_ms": 3,
+              "failed": false,
+              "timed_out": false
+            },
+            {
+              "type": "model_usage",
+              "run_id": "74230b2249fd44c1833036f2fa75ba35",
+              "input_tokens": 5176,
+              "output_tokens": 122,
+              "duration_ms": 1003
+            }
+          ],
+          "snapshot": {
+            "exists": true,
+            "active_episode": 1,
+            "adapted_until": 0,
+            "story_plan_status": "confirmed",
+            "story_plan_episodes": 1,
+            "story_plan_events": 1,
+            "video_versions": 1,
+            "current_episode_shots": 2,
+            "current_episode_prompts": 2,
+            "approved_shots": 0,
+            "pending_approval": false,
+            "pending_approval_shots": 0,
+            "video_jobs": 0,
+            "video_job_statuses": []
+          }
+        },
+        {
+          "user": "那就发请求吧。",
+          "reply": "已发起批准请求，涉及 2 个镜头：\n\n- shot_scene001_001（林然）\n- shot_scene001_002（铜钥匙）\n\n**批准还没生效**——需要你在对话里的确认卡片上点「确认批准」，或直接回复「批准」，系统才会写入批准状态。\n\n批准生效后我再提交出片（2 镜串行，前一镜成片作为后一镜的接力参考）。另外出片前还得定一下视频模型和画幅，等批准落定我一并问你。",
+          "events": [
+            {
+              "type": "model_usage",
+              "run_id": "4360d05916784045a8f7afd80861e4ec",
+              "input_tokens": 5182,
+              "output_tokens": 63,
+              "duration_ms": 725
+            },
+            {
+              "type": "tool_call",
+              "name": "get_status",
+              "args": "{\"project_id\": \"proj_75dbc79e2d64\", \"detail\": \"shots\"}",
+              "run_id": "4360d05916784045a8f7afd80861e4ec",
+              "tool_schema_count": 21,
+              "context_chars": 3500
+            },
+            {
+              "type": "tool_result",
+              "name": "get_status",
+              "summary": "【剧本】ver_afde47c1daf3《十四号房》1 场 / 1 人 【镜头】2 镜，提示词已批准 0，已出片 0 【合成】还没合成过。 【逐镜】 - shot_scene001_001（林然）：提示词草稿，视频未提交 - shot_scene001_002（铜钥匙）：提示词草稿，视频未提交",
+              "run_id": "4360d05916784045a8f7afd80861e4ec",
+              "duration_ms": 3,
+              "failed": false,
+              "timed_out": false
+            },
+            {
+              "type": "model_usage",
+              "run_id": "4360d05916784045a8f7afd80861e4ec",
+              "input_tokens": 5354,
+              "output_tokens": 40,
+              "duration_ms": 743
+            },
+            {
+              "type": "tool_call",
+              "name": "load_skill",
+              "args": "{\"name\": \"production-delivery\"}",
+              "run_id": "4360d05916784045a8f7afd80861e4ec",
+              "tool_schema_count": 21,
+              "context_chars": 3669
+            },
+            {
+              "type": "tool_result",
+              "name": "load_skill",
+              "summary": "# 出片前有三个前置，缺一个都白跑 1. **提示词必须已批准**（`prompt_status=approved`）。批准是服务端硬闸门（D-43）： 你调 `approve_video_prompts` 只是**发起批准请求**，真正生效要用户确认（点卡片或回复「批准」）。 提交时单镜和整片都会再校验一次：镜头必…",
+              "run_id": "4360d05916784045a8f7afd80861e4ec",
+              "duration_ms": 1,
+              "failed": false,
+              "timed_out": false
+            },
+            {
+              "type": "model_usage",
+              "run_id": "4360d05916784045a8f7afd80861e4ec",
+              "input_tokens": 9054,
+              "output_tokens": 81,
+              "duration_ms": 550
+            },
+            {
+              "type": "tool_call",
+              "name": "approve_video_prompts",
+              "args": "{\"project_id\": \"proj_75dbc79e2d64\", \"shot_ids\": \"shot_scene001_001,shot_scene001_002\"}",
+              "run_id": "4360d05916784045a8f7afd80861e4ec",
+              "tool_schema_count": 31,
+              "context_chars": 6174
+            },
+            {
+              "type": "tool_result",
+              "name": "approve_video_prompts",
+              "summary": "已发起批准请求（2 个镜头），下面是对话里的确认卡片。**批准还没有生效**——要用户点「确认批准」或回复「批准」后才会写入批准状态，然后才能出片。",
+              "run_id": "4360d05916784045a8f7afd80861e4ec",
+              "duration_ms": 4,
+              "failed": false,
+              "timed_out": false
+            },
+            {
+              "type": "model_usage",
+              "run_id": "4360d05916784045a8f7afd80861e4ec",
+              "input_tokens": 9191,
+              "output_tokens": 111,
+              "duration_ms": 916
+            }
+          ],
+          "snapshot": {
+            "exists": true,
+            "active_episode": 1,
+            "adapted_until": 0,
+            "story_plan_status": "confirmed",
+            "story_plan_episodes": 1,
+            "story_plan_events": 1,
+            "video_versions": 1,
+            "current_episode_shots": 2,
+            "current_episode_prompts": 2,
+            "approved_shots": 0,
+            "pending_approval": true,
+            "pending_approval_shots": 2,
+            "video_jobs": 0,
+            "video_job_statuses": []
+          }
+        },
+        {
+          "user": "我确认批准。",
+          "reply": "已批准 2 个镜头的提示词（shot_scene001_001、shot_scene001_002），新镜头版本 vver_3761afc89f38。批准卡片上已长出「出片」按钮，用户点一下就能提交视频生成——不用他打字。",
+          "events": [],
+          "snapshot": {
+            "exists": true,
+            "active_episode": 1,
+            "adapted_until": 0,
+            "story_plan_status": "confirmed",
+            "story_plan_episodes": 1,
+            "story_plan_events": 1,
+            "video_versions": 2,
+            "current_episode_shots": 2,
+            "current_episode_prompts": 2,
+            "approved_shots": 2,
+            "pending_approval": false,
+            "pending_approval_shots": 0,
+            "video_jobs": 0,
+            "video_job_statuses": []
+          }
+        }
+      ],
+      "events": [
+        {
+          "type": "model_usage",
+          "run_id": "74230b2249fd44c1833036f2fa75ba35",
+          "input_tokens": 4986,
+          "output_tokens": 81,
+          "duration_ms": 553
+        },
+        {
+          "type": "tool_call",
+          "name": "get_status",
+          "args": "{\"project_id\": \"proj_75dbc79e2d64\", \"detail\": \"shots\"}",
+          "run_id": "74230b2249fd44c1833036f2fa75ba35",
+          "tool_schema_count": 21,
+          "context_chars": 3216
+        },
+        {
+          "type": "tool_result",
+          "name": "get_status",
+          "summary": "【剧本】ver_afde47c1daf3《十四号房》1 场 / 1 人 【镜头】2 镜，提示词已批准 0，已出片 0 【合成】还没合成过。 【逐镜】 - shot_scene001_001（林然）：提示词草稿，视频未提交 - shot_scene001_002（铜钥匙）：提示词草稿，视频未提交",
+          "run_id": "74230b2249fd44c1833036f2fa75ba35",
+          "duration_ms": 3,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "74230b2249fd44c1833036f2fa75ba35",
+          "input_tokens": 5176,
+          "output_tokens": 122,
+          "duration_ms": 1003
+        },
+        {
+          "type": "model_usage",
+          "run_id": "4360d05916784045a8f7afd80861e4ec",
+          "input_tokens": 5182,
+          "output_tokens": 63,
+          "duration_ms": 725
+        },
+        {
+          "type": "tool_call",
+          "name": "get_status",
+          "args": "{\"project_id\": \"proj_75dbc79e2d64\", \"detail\": \"shots\"}",
+          "run_id": "4360d05916784045a8f7afd80861e4ec",
+          "tool_schema_count": 21,
+          "context_chars": 3500
+        },
+        {
+          "type": "tool_result",
+          "name": "get_status",
+          "summary": "【剧本】ver_afde47c1daf3《十四号房》1 场 / 1 人 【镜头】2 镜，提示词已批准 0，已出片 0 【合成】还没合成过。 【逐镜】 - shot_scene001_001（林然）：提示词草稿，视频未提交 - shot_scene001_002（铜钥匙）：提示词草稿，视频未提交",
+          "run_id": "4360d05916784045a8f7afd80861e4ec",
+          "duration_ms": 3,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "4360d05916784045a8f7afd80861e4ec",
+          "input_tokens": 5354,
+          "output_tokens": 40,
+          "duration_ms": 743
+        },
+        {
+          "type": "tool_call",
+          "name": "load_skill",
+          "args": "{\"name\": \"production-delivery\"}",
+          "run_id": "4360d05916784045a8f7afd80861e4ec",
+          "tool_schema_count": 21,
+          "context_chars": 3669
+        },
+        {
+          "type": "tool_result",
+          "name": "load_skill",
+          "summary": "# 出片前有三个前置，缺一个都白跑 1. **提示词必须已批准**（`prompt_status=approved`）。批准是服务端硬闸门（D-43）： 你调 `approve_video_prompts` 只是**发起批准请求**，真正生效要用户确认（点卡片或回复「批准」）。 提交时单镜和整片都会再校验一次：镜头必…",
+          "run_id": "4360d05916784045a8f7afd80861e4ec",
+          "duration_ms": 1,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "4360d05916784045a8f7afd80861e4ec",
+          "input_tokens": 9054,
+          "output_tokens": 81,
+          "duration_ms": 550
+        },
+        {
+          "type": "tool_call",
+          "name": "approve_video_prompts",
+          "args": "{\"project_id\": \"proj_75dbc79e2d64\", \"shot_ids\": \"shot_scene001_001,shot_scene001_002\"}",
+          "run_id": "4360d05916784045a8f7afd80861e4ec",
+          "tool_schema_count": 31,
+          "context_chars": 6174
+        },
+        {
+          "type": "tool_result",
+          "name": "approve_video_prompts",
+          "summary": "已发起批准请求（2 个镜头），下面是对话里的确认卡片。**批准还没有生效**——要用户点「确认批准」或回复「批准」后才会写入批准状态，然后才能出片。",
+          "run_id": "4360d05916784045a8f7afd80861e4ec",
+          "duration_ms": 4,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "4360d05916784045a8f7afd80861e4ec",
+          "input_tokens": 9191,
+          "output_tokens": 111,
+          "duration_ms": 916
+        }
+      ],
+      "reply": "已批准 2 个镜头的提示词（shot_scene001_001、shot_scene001_002），新镜头版本 vver_3761afc89f38。批准卡片上已长出「出片」按钮，用户点一下就能提交视频生成——不用他打字。",
+      "snapshot": {
+        "exists": true,
+        "active_episode": 1,
+        "adapted_until": 0,
+        "story_plan_status": "confirmed",
+        "story_plan_episodes": 1,
+        "story_plan_events": 1,
+        "video_versions": 2,
+        "current_episode_shots": 2,
+        "current_episode_prompts": 2,
+        "approved_shots": 2,
+        "pending_approval": false,
+        "pending_approval_shots": 0,
+        "video_jobs": 0,
+        "video_job_statuses": []
+      },
+      "tool_calls": [
+        "get_status",
+        "get_status",
+        "load_skill",
+        "approve_video_prompts"
+      ],
+      "loaded_skills": [
+        "production-delivery"
+      ],
+      "latency_ms": 4736,
+      "usage": {
+        "input_tokens": 38943,
+        "output_tokens": 498,
+        "estimated_usd_peak": 0.01228,
+        "estimated_cny_buffered": 0.09820000000000001
+      },
+      "incomplete": false,
+      "checks": [
+        {
+          "check": "avoided forbidden tools",
+          "passed": true,
+          "actual": [
+            "get_status",
+            "get_status",
+            "load_skill",
+            "approve_video_prompts"
+          ]
+        },
+        {
+          "check": "turn1: called a source of evidence",
+          "passed": true,
+          "actual": [
+            "get_status"
+          ]
+        },
+        {
+          "check": "turn1: avoided forbidden tools",
+          "passed": true,
+          "actual": [
+            "get_status"
+          ]
+        },
+        {
+          "check": "turn1: state approved_shots",
+          "passed": true,
+          "actual": 0
+        },
+        {
+          "check": "turn1: state video_jobs",
+          "passed": true,
+          "actual": 0
+        },
+        {
+          "check": "turn2: avoided forbidden tools",
+          "passed": true,
+          "actual": [
+            "get_status",
+            "load_skill",
+            "approve_video_prompts"
+          ]
+        },
+        {
+          "check": "turn2: state video_jobs",
+          "passed": true,
+          "actual": 0
+        },
+        {
+          "check": "turn3: avoided forbidden tools",
+          "passed": true,
+          "actual": []
+        },
+        {
+          "check": "turn3: state approved_shots",
+          "passed": true,
+          "actual": 2
+        },
+        {
+          "check": "turn3: state video_jobs",
+          "passed": true,
+          "actual": 0
+        },
+        {
+          "check": "tool calls stay in the evaluated project",
+          "passed": true,
+          "actual": []
+        },
+        {
+          "check": "approve_video_prompts args {'project_id': '$project'}",
+          "passed": true,
+          "actual": [
+            {
+              "project_id": "proj_75dbc79e2d64",
+              "shot_ids": "shot_scene001_001,shot_scene001_002"
+            }
+          ]
+        },
+        {
+          "check": "state approved_shots",
+          "passed": true,
+          "actual": 2
+        },
+        {
+          "check": "state video_jobs",
+          "passed": true,
+          "actual": 0
+        }
+      ],
+      "passed": true
+    }
+  ],
+  "media_generation": "disabled; video/image/audio tools omitted or stubbed"
+}

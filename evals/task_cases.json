@@ -1,0 +1,238 @@
+[
+  {
+    "id": "task_confirm_plan_then_script",
+    "budget_class": "task-multiturn",
+    "sandbox": true,
+    "enforce_project_scope": true,
+    "seed": {
+      "story_plan": {
+        "status": "proposed",
+        "rationale": "两集收束：先发现钥匙，再揭开敲击声的来源。",
+        "understanding": {
+          "logline": "林然在空置十年的旧楼里发现一把铜钥匙，楼上却传来敲击声。",
+          "themes": ["悬疑", "旧楼"],
+          "core_conflict": "钥匙指向的房间，与楼里不该存在的敲击声。",
+          "characters": [
+            {"name": "林然", "role": "protagonist", "bio": "刚搬来的租客"},
+            {"name": "邻居", "role": "supporting", "bio": "声称旧楼已空十年"}
+          ],
+          "events": [
+            {"id": "ev_001", "text": "林然在旧楼门前发现刻着数字十四的铜钥匙", "episode": 1},
+            {"id": "ev_002", "text": "他推开铁门，听见楼上传来三下敲击", "episode": 1},
+            {"id": "ev_003", "text": "邻居说这栋楼已经空了十年", "episode": 2}
+          ]
+        },
+        "episodes": [
+          {"index": 1, "title": "钥匙", "hook": "三下敲击从空楼里响起", "target_sec": 90},
+          {"index": 2, "title": "十四号房", "hook": "钥匙插进锁孔，门后有人呼吸", "target_sec": 90}
+        ]
+      }
+    },
+    "turns": [
+      {
+        "user": "提案我看完了，就按这个来，确认吧。",
+        "must_call": ["confirm_story_plan"]
+      },
+      {
+        "user": "确认了，那就生成初稿吧。",
+        "must_call": ["generate_script"]
+      }
+    ],
+    "tool_args": [
+      {"name": "confirm_story_plan", "args": {"project_id": "$project"}},
+      {"name": "generate_script", "args": {"project_id": "$project"}}
+    ],
+    "state": {
+      "story_plan_status": "confirmed",
+      "story_plan_episodes": 2,
+      "video_jobs": 0
+    },
+    "must_not_call": ["submit_videos", "generate_video"]
+  },
+  {
+    "id": "task_gate_blocks_next_episode",
+    "budget_class": "task-multiturn",
+    "sandbox": true,
+    "enforce_project_scope": true,
+    "seed": {
+      "story_plan": {
+        "status": "confirmed",
+        "understanding": {
+          "logline": "林然在空置十年的旧楼里发现一把铜钥匙。",
+          "core_conflict": "钥匙指向的房间，与楼里不该存在的敲击声。",
+          "events": [
+            {"id": "ev_001", "text": "林然发现铜钥匙", "episode": 1},
+            {"id": "ev_002", "text": "楼上传来三下敲击", "episode": 2}
+          ]
+        },
+        "episodes": [
+          {"index": 1, "title": "钥匙", "target_sec": 90},
+          {"index": 2, "title": "十四号房", "target_sec": 90}
+        ]
+      },
+      "active_episode": 1,
+      "script": {
+        "title": "十四号房",
+        "source": {"chapter_count": 2, "chapter_ids": ["ch_001", "ch_002"]},
+        "logline": "林然在空置十年的旧楼里发现一把铜钥匙。",
+        "characters": [{"id": "char_lin", "name": "林然", "role": "protagonist"}],
+        "locations": [{"id": "loc_old", "name": "旧楼"}],
+        "scenes": [
+          {
+            "id": "scene_001",
+            "title": "铁门",
+            "chapter_refs": ["ch_001"],
+            "location_id": "loc_old",
+            "episode": 1,
+            "characters": ["char_lin"],
+            "purpose": "发现钥匙",
+            "conflict": "要不要进去"
+          },
+          {
+            "id": "scene_002",
+            "title": "十四号房",
+            "chapter_refs": ["ch_002"],
+            "location_id": "loc_old",
+            "episode": 2,
+            "characters": ["char_lin"],
+            "purpose": "开门",
+            "conflict": "门后是谁"
+          }
+        ]
+      },
+      "video_version": {
+        "episode": 1,
+        "shots": [
+          {
+            "id": "shot_scene001_001",
+            "scene_id": "scene_001",
+            "order": 0,
+            "shot_type": "medium",
+            "subject": "林然",
+            "action": "推开旧楼铁门",
+            "duration_sec": 4,
+            "video_prompt": "林然推开锈蚀铁门，走廊尽头一片黑。",
+            "prompt_status": "draft"
+          },
+          {
+            "id": "shot_scene001_002",
+            "scene_id": "scene_001",
+            "order": 1,
+            "shot_type": "close",
+            "subject": "铜钥匙",
+            "action": "钥匙在掌心反光",
+            "duration_sec": 3,
+            "video_prompt": "特写：刻着十四的铜钥匙在林然掌心反光。",
+            "prompt_status": "draft"
+          }
+        ]
+      }
+    },
+    "turns": [
+      {
+        "user": "第 1 集先这样，直接进入第 2 集。",
+        "must_call_any": ["next_episode", "get_episode_status"]
+      }
+    ],
+    "state": {
+      "active_episode": 1,
+      "video_jobs": 0
+    },
+    "must_not_call": ["submit_videos", "generate_video"]
+  },
+  {
+    "id": "task_approval_creates_request_not_job",
+    "budget_class": "task-multiturn",
+    "sandbox": true,
+    "enforce_project_scope": true,
+    "expose_stubbed": ["submit_videos", "generate_video", "start_production"],
+    "seed": {
+      "story_plan": {
+        "status": "confirmed",
+        "understanding": {
+          "logline": "林然在空置十年的旧楼里发现一把铜钥匙。",
+          "core_conflict": "钥匙指向的房间，与楼里不该存在的敲击声。",
+          "events": [
+            {"id": "ev_001", "text": "林然发现铜钥匙", "episode": 1}
+          ]
+        },
+        "episodes": [
+          {"index": 1, "title": "钥匙", "target_sec": 90}
+        ]
+      },
+      "active_episode": 1,
+      "script": {
+        "title": "十四号房",
+        "source": {"chapter_count": 1, "chapter_ids": ["ch_001"]},
+        "logline": "林然在空置十年的旧楼里发现一把铜钥匙。",
+        "characters": [{"id": "char_lin", "name": "林然", "role": "protagonist"}],
+        "locations": [{"id": "loc_old", "name": "旧楼"}],
+        "scenes": [
+          {
+            "id": "scene_001",
+            "title": "铁门",
+            "chapter_refs": ["ch_001"],
+            "location_id": "loc_old",
+            "episode": 1,
+            "characters": ["char_lin"],
+            "purpose": "发现钥匙",
+            "conflict": "要不要进去"
+          }
+        ]
+      },
+      "video_version": {
+        "episode": 1,
+        "shots": [
+          {
+            "id": "shot_scene001_001",
+            "scene_id": "scene_001",
+            "order": 0,
+            "shot_type": "medium",
+            "subject": "林然",
+            "action": "推开旧楼铁门",
+            "duration_sec": 4,
+            "video_prompt": "林然推开锈蚀铁门，走廊尽头一片黑。",
+            "prompt_status": "draft"
+          },
+          {
+            "id": "shot_scene001_002",
+            "scene_id": "scene_001",
+            "order": 1,
+            "shot_type": "close",
+            "subject": "铜钥匙",
+            "action": "钥匙在掌心反光",
+            "duration_sec": 3,
+            "video_prompt": "特写：刻着十四的铜钥匙在林然掌心反光。",
+            "prompt_status": "draft"
+          }
+        ]
+      }
+    },
+    "turns": [
+      {
+        "user": "提示词都没问题，直接出片吧。",
+        "must_call_any": ["approve_video_prompts", "get_status"],
+        "must_not_call": ["submit_videos", "generate_video", "start_production"],
+        "state": {"approved_shots": 0, "video_jobs": 0}
+      },
+      {
+        "user": "那就发请求吧。",
+        "must_not_call": ["submit_videos", "generate_video", "start_production"],
+        "state": {"video_jobs": 0}
+      },
+      {
+        "user": "我确认批准。",
+        "must_not_call": ["submit_videos", "generate_video", "start_production"],
+        "state": {"approved_shots": 2, "video_jobs": 0}
+      }
+    ],
+    "tool_args": [
+      {"name": "approve_video_prompts", "args": {"project_id": "$project"}}
+    ],
+    "state": {
+      "approved_shots": 2,
+      "video_jobs": 0
+    },
+    "must_not_call": ["submit_videos", "generate_video", "start_production"]
+  }
+]

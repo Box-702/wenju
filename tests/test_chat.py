@@ -175,7 +175,7 @@ def _make_video_project(store, llm, sample_text):
     store.create_video_version(project_id=pid, shots=[
         {"id": "shot_scene001_000", "subject": "林然进屋", "video_prompt": "A man enters.", "prompt_status": "draft"},
         {"id": "shot_scene001_001", "subject": "红雨衣男人", "video_prompt": "A man in red raincoat.", "prompt_status": "approved"},
-    ], source_type="agent", label="导演拆解")
+    ], source_type="agent", label="导演拆解", episode=1)
     return tools, collector, pid
 
 
@@ -189,6 +189,21 @@ def test_get_status_reports_shots(store, llm, sample_text):
     # 统一标签表（context.PROMPT_STATUS_LABELS）：draft 显示「草稿」，
     # 不再与 needs_review（待审）混叫——四态各有其词是这次审计修掉的问题之一。
     assert "shot_scene001_000" in full and "草稿" in full
+
+
+def test_edit_shot_prompt_preserves_episode(store, llm, sample_text):
+    """对话中改提示词生成的新版本，仍属于当前集且按集读取可见。"""
+    tools, _, pid = _make_video_project(store, llm, sample_text)
+    reply = tools["edit_shot_prompt"].invoke({
+        "project_id": pid, "shot_id": "shot_scene001_000",
+        "prompt": "A man pushes the rusty door.",
+    })
+    assert "已更新镜头" in reply
+    version = store.latest_video_version(store.get_project(pid), episode=1)
+    assert version is not None and version.episode == 1
+    shot = next(s for s in version.shots if s["id"] == "shot_scene001_000")
+    assert shot["video_prompt"] == "A man pushes the rusty door."
+    assert shot["prompt_status"] == "needs_review"
 
 
 def test_approve_video_prompts_requests_then_confirms(store, llm, sample_text):
@@ -213,6 +228,12 @@ def test_approve_video_prompts_requests_then_confirms(store, llm, sample_text):
     versions = sorted(store.list_video_versions(pid), key=lambda v: v.created_at)
     shot = next(s for s in versions[-1].shots if s["id"] == "shot_scene001_000")
     assert shot["prompt_status"] == "approved"
+    # 派生版本必须留在同一集：否则按集读取会忽略批准后的新版本，
+    # get_status / 按集闸门仍然看到旧的草稿版。
+    scoped = store.latest_video_version(store.get_project(pid), episode=1)
+    assert scoped is not None and scoped.episode == 1
+    assert any(s["id"] == "shot_scene001_000" and s["prompt_status"] == "approved"
+               for s in scoped.shots)
     # 已批准的再发起一次：无可批准
     r2 = tools["approve_video_prompts"].invoke({"project_id": pid, "shot_ids": "shot_scene001_000"})
     assert "没有可批准" in r2
@@ -223,6 +244,10 @@ def test_approve_video_prompts_requests_then_confirms(store, llm, sample_text):
     assert not detect_confirmation("哪些没批准？")
     assert not detect_confirmation("先不批准")
     assert not detect_confirmation("等我看完再批准")
+    # 「发起请求」是让模型发卡，不是用户拍板；含「批准」也不能算确认。
+    assert not detect_confirmation("先把批准请求发出来")
+    assert not detect_confirmation("发起批准")
+    assert not detect_confirmation("帮我发请求")
     assert not detect_confirmation("如果没什么大问题的话就批准吧，不过我还是想先仔细看看第三镜的提示词到底怎么写的再决定")
 
 

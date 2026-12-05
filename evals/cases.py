@@ -32,6 +32,8 @@ class EvalCase:
     watch_for: list[str] = field(default_factory=list)
     #: 该 case 是否走英文（provider 方言测试用）
     language: str = "zh"
+    #: dev = 调提示词期间可反复看；holdout = 只在发布前跑，避免围着样例改提示词
+    tier: str = "dev"
 
     def summary(self) -> dict[str, Any]:
         return {
@@ -41,6 +43,7 @@ class EvalCase:
             "scenes": len(self.script.scenes),
             "characters": len(self.script.characters),
             "watch_for": self.watch_for,
+            "tier": self.tier,
         }
 
 
@@ -426,6 +429,7 @@ CASE_SLOW_THREAT = EvalCase(
     desc="一场没有爆发的威胁戏。考验导演会不会用「一人一切」凑镜头数——"
          "慢戏的镜头数应该由内容决定，不是越多越好。",
     watch_for=["镜头数是否由内容决定", "是否出现无功能的凑数镜头", "压力是否逐镜收紧"],
+    tier="holdout",
     script=_script(
         title="谈判",
         logline="一个债主在慢节奏里等欠债人开口。",
@@ -471,6 +475,7 @@ CASE_MONEY_GROUP = EvalCase(
         "轴线：掌柜与客人在画面左右是否跨机位一致",
         "排钱是否被写成位移级动作弧线而非微动作循环",
     ],
+    tier="holdout",
     script=_script(
         title="柜前",
         logline="穷客人排出最后几枚铜钱，掌柜的态度从嫌弃变成打量。",

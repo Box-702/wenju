@@ -3075,6 +3075,45 @@ D-74（分镜页出片流程闸门）· `app/chat/tools/confirm.py` ·
 **什么时候该推翻**：真实工具的确认协议变化，须同步更新替身；若多轮状态问题成为主要故障，改用隔离数据库中的真实工具和显式预算运行多轮案例。
 **相关**：D-95 · D-100 · `evals/agent_online.py` · `evals/agent_cases.json` · DEVELOPMENT 5.139/T-58。
 
+<a id="d-102-评测报告版本化逐条对比在线层本机跑"></a>
+## D-102 评测报告版本化 + 逐条对比；在线层本机跑，CI 只做免费闸门（2026-12-05）
+
+**背景**：`evals/reports/` 里的报告没有 git sha、模型版本、用例指纹，两份报告只能人眼看总数；`evals/agent_baseline.py` 的 25 条零费用执行闸门也没进 CI。结果是「这次改动修了什么、又退化了什么」答不出来，只有改提示词时靠人记。参考业界把 Agent 评测做成「定义成功 → 跑轨迹 → 对照证据 → 回归」闭环的做法，需要补上版本化与门禁。
+
+**选项**：① 引入 deepeval/promptfoo 并把在线层接进 GitHub Actions；② 自建元数据 + 报告对比 + 固定基线，CI 只跑免费层，在线层本机跑、报告上传；③ 只写文档规范，不改代码。
+
+**决定**：选 ②。
+- `evals/meta.py` 给每份报告写 `git_sha` / `git_dirty` / `case_set_sha` / `rubric_sha`；
+- `evals/compare.py` 归一化 prompt / agent / baseline 三类报告，**上一版通过、这一版失败即退化**，退出码 1，`--strict` 还把缺失用例与仍失败算阻断；
+- `evals/baselines/` 存固定基线，CI 每次跑 25 条执行闸门并与基线逐条对比，报告作为 artifact 上传；
+- `agent_online --repeat N` 记录 `pass_rate` / `flaky`，高风险用例看通过率而不是单次结果；
+- 提示词 case 分 `dev` / `holdout` 两级，`--tier holdout` 只在发布前跑。
+
+**理由**：D-48 后模型配置只走本机 DB，D-68 又规定在线层默认关闭，把真实模型调用塞进 CI 需要新的 key 注入路径与预算治理；离线层已经能覆盖代码闸门与「审计器不误报」，先把免费闭环跑顺，在线层保持本机显式付费，报告上传后用同一套 compare 判定。这也符合 D-13「能规则判的不引 LLM 框架」。
+
+**什么时候该推翻**：CI 能安全注入评测凭据（Secrets 或 self-hosted runner）且在线预算可接受时，把 holdout + `agent_online --repeat 3` 做成发布前 workflow；任务级多轮/状态断言落地后，给 compare 增加「最终业务状态」维度。
+
+**相关**：D-13 · D-68 · D-100 · D-101 · `evals/meta.py` · `evals/compare.py` · `evals/baselines/` · `.github/workflows/ci.yml` · DEVELOPMENT T-62。
+
+<a id="d-103-任务级评测多轮-种子状态-最终业务状态"></a>
+## D-103 任务级评测：多轮 + 种子状态 + 最终业务状态断言（2026-12-05）
+
+**背景**：D-102 补上了报告对比与 CI 闸门，但 Agent 评测仍只断言「调了哪些工具」：副作用工具全被换成固定字符串桩，模型在确认前写入、根本没写入、或改错作品，轨迹都可能看起来正确。业界做法把「最终业务状态」当作有副作用任务的核心证据；我们已有确认提案、按集闸门、批准硬闸门三条真实状态链，适合先把这一层做起来。
+
+**选项**：① 所有工具都在临时库真跑（会真调模型/媒体，贵且不可控）；② 在现有 `agent_online` 上扩多轮 + 种子状态 + 快照，只放行「纯数据库写」工具，其余仍打桩；③ 继续只靠人工看轨迹。
+
+**决定**：选 ②。
+- `evals/task_cases.json` 定义多轮任务：`seed`（story_plan / active_episode / video_version）、`turns`（逐轮输入与逐轮断言）、`state`（最终状态）、`tool_args`（关键参数）、`expose_stubbed`（媒体工具留在 schema 里但打桩，让「想绕过闸门」可观测）。
+- `SANDBOX_WRITE_TOOLS` 放行 `confirm_story_plan` / `approve_video_prompts` / `next_episode` / `switch_episode` / `ask_user_choice`：只写临时 SQLite，不调模型与媒体。
+- 每轮结束抓 `_snapshot`（提案状态、当前集、待批准请求、视频任务数等）进报告；重判只用快照与轨迹，零模型调用。
+- 首版三例：确认提案后生成初稿、当前集未完成时进下一集被挡、用户说「直接出片」只建批准请求不建视频任务。
+
+**理由**：纯 DB 写工具能给出「业务状态真的变了」的硬证据，边际成本接近 0；模型/媒体工具若真跑会破坏预算与非幂等边界（D-68 与 AGENTS 花钱纪律）。
+
+**什么时候该推翻**：需要验证视频任务真实创建/重试时，在 provider 边界用可控替身（而非真调厂商）扩展沙箱；任务族扩到 6 条以上且重复 3 次稳定后，把 holdout 与状态断言接进发布前 workflow。
+
+**相关**：D-102 · D-100 · D-101 · `evals/agent_online.py` · `evals/task_cases.json` · DEVELOPMENT T-63。
+
 ## 记录新决策的模板
 
 ```markdown

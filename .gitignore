@@ -63,3 +63,6 @@ blender/*.blend1
 .workbuddy/
 N2D/output/
 .shuohuo_tmp.txt
+
+# ---------- 本地按 CI 流程跑出的临时评测报告 ----------
+evals/reports/*-ci.json

@@ -26,6 +26,7 @@ from app.llm import LLM
 
 from .assertions import AssertionResult, assert_director, assert_dp, assert_pipeline, summarize
 from .cases import EvalCase
+from .meta import collect_meta
 
 log = logging.getLogger(__name__)
 
@@ -212,6 +213,8 @@ class EvalReport:
     results: list[CaseResult] = field(default_factory=list)
     provider: str = DEFAULT_PROVIDER
     model: str = ""
+    #: 版本上下文（git sha / 用例指纹 / 量表指纹）；空值时落盘前自动补齐
+    meta: dict[str, Any] = field(default_factory=dict)
 
     @property
     def critical_total(self) -> int:
@@ -245,6 +248,7 @@ class EvalReport:
 
     def to_dict(self) -> dict[str, Any]:
         return {
+            "meta": self.meta or collect_meta(kind="prompt"),
             "provider": self.provider,
             "model": self.model,
             "cases": len(self.results),

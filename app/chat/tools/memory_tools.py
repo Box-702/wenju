@@ -129,17 +129,28 @@ def build(ctx: ToolContext) -> list:
         return skill.body + extra
 
     @tool
-    def search_history(keyword: str = "", limit: int = 8) -> str:
+    def search_history(keyword: str = "", limit: int = 8, message_id: str = "", offset: int = 0) -> str:
         """在本次对话的历史里找东西（用户说「刚才那条」「上次说的」时用）。
 
         返回带 message_id 的条目——引用历史时用这个 id，不要凭记忆转述
-        （转述会走样）。参数：keyword=要找的关键词（留空=最近几条）；limit=最多几条。
+        （转述会走样）。参数：keyword=要找的关键词（留空=最近几条）；limit=最多几条；
+        message_id=读取当前对话中该条原文；offset=从第几个字符起读，每次最多 4000 字。
         """
-        conv = ctx.collector.get("conversation_id") or ""
-        if not conv:
-            return "现在不在某个对话里，没有可搜的历史。"
+        # 首页无 conversation_id 时，历史实际保存在全局线程中。
+        conv = ctx.collector.get("conversation_id") or "global"
+        if message_id:
+            row = store.get_chat_message(conv, message_id.strip())
+            if row is None:
+                return "这条消息不存在或不属于当前对话。"
+            content = row.content or ""
+            start = max(0, offset)
+            if start >= len(content):
+                return f"[{row.id}] 已到消息末尾（全文 {len(content)} 字）。"
+            end = min(len(content), start + 4000)
+            suffix = f"；下一段 offset={end}" if end < len(content) else "；已到末尾"
+            return f"[{row.id}] {row.role}（{start}–{end}/{len(content)}{suffix}）：\n{content[start:end]}"
         try:
-            rows = store.list_chat_messages(conv, limit=200)
+            rows = store.list_chat_messages(conv, limit=None)
         except Exception as e:  # noqa: BLE001
             return f"读历史失败：{e}"
         key = (keyword or "").strip()
@@ -157,6 +168,9 @@ def build(ctx: ToolContext) -> list:
         lines = ["【历史条目】"]
         for mid, role, content in picked:
             excerpt = content.replace("\n", " ")
+            if key and key in excerpt:
+                start = max(0, excerpt.index(key) - 60)
+                excerpt = ("…" if start else "") + excerpt[start:]
             if len(excerpt) > 160:
                 excerpt = excerpt[:160] + "…"
             lines.append(f"- [{mid}] {role}：{excerpt}")

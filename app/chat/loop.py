@@ -250,6 +250,7 @@ class AgentLoop:
         deadline = time.monotonic() + _TURN_WALL_CLOCK
         # 基线边界：进来时已有 system/摘要/历史/本轮输入；预算兜底只动这个边界之前。
         keep_from = len(messages)
+        history_notice_sent = False
 
         for _step in range(self.max_steps + 1):
             if self.interrupted():
@@ -269,7 +270,14 @@ class AgentLoop:
                 yield LoopEvent("token", {"delta": text})
                 return
 
+            before_fit = keep_from
             keep_from = _fit_turn_budget(messages, keep_from)
+            if keep_from < before_fit and not history_notice_sent:
+                notice = "本轮对话太长，部分较早消息未送给我；需要核对时我可以搜索历史。"
+                messages.insert(0, system_message("[上下文不完整] 部分较早消息未送入本轮；不要假定历史不存在，必要时用 search_history 查询。"))
+                keep_from += 1
+                history_notice_sent = True
+                yield LoopEvent("token", {"delta": notice + "\n\n"})
             if sum(_msg_chars(message) for message in messages) > _TURN_CHAR_BUDGET:
                 text = "这次对话内容太长，暂时无法继续。请开启新对话，或把内容分段发送。"
                 yield LoopEvent("_truncated", {})
@@ -309,6 +317,8 @@ class AgentLoop:
 
             messages.append(self._assistant_dict(text, calls))
             if not calls:
+                if not stream and history_notice_sent:
+                    yield LoopEvent("token", {"delta": text})
                 yield LoopEvent("_complete", {"text": text})
                 return
 

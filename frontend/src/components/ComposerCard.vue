@@ -19,7 +19,10 @@
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import AppIcon from './AppIcon.vue'
 import { api } from '../api'
-import { store, loadProviders, loadChatPref, loadModelStatus, notify, clearSkillRef } from '../stores/app'
+import {
+  store, loadProviders, loadChatPref, loadModelStatus, notify, clearSkillRef,
+  guideQueuedMessage, withdrawQueuedMessage, stopActiveChatTurn,
+} from '../stores/app'
 
 const text = defineModel('text', { type: String, default: '' })
 
@@ -36,12 +39,23 @@ const props = defineProps({
   assets: { type: Array, default: () => [] },
   /** 可用技能（打「/」呼出）[{ name, description, when_to_use }] */
   skills: { type: Array, default: () => [] },
+  /** 对话栏里的紧凑版输入卡（首页保留更高的输入区） */
+  compact: { type: Boolean, default: false },
 })
 
 const emit = defineEmits([
   'send', 'pick-menu', 'open-settings', 'open-skills', 'asset-picked', 'new-project',
-  'skill-picked',
+  'skill-picked', 'guide',
 ])
+
+const active = computed(() => store.chatQueue.active)
+const waiting = computed(() => store.chatQueue.waiting)
+const queueBusy = ref(false)
+async function queueAction(action, id) {
+  if (queueBusy.value) return
+  queueBusy.value = true
+  try { await action(id) } finally { queueBusy.value = false }
+}
 
 /** 让外层（比如「＋」菜单）能直接打开 @ 候选。 */
 function openMention() {
@@ -347,28 +361,28 @@ function onInput(e) {
 
 <template>
   <div class="cc" @click="closeMenu">
-    <div class="cc-card">
-      <!-- 上：＋ 按钮 + 输入 -->
-      <div class="cc-top">
-        <div class="cc-plus-wrap">
-          <button
-            class="cc-plus"
-            type="button"
-            aria-label="添加素材"
-            :aria-expanded="menuOpen"
-            :disabled="busy"
-            @click.stop="toggleMenu"
-          >
-            <AppIcon name="plus" />
-          </button>
-          <Transition name="ccpop">
-            <div v-if="menuOpen" class="cc-menu" role="menu">
-              <slot name="menu" :close="() => (menuOpen = false)" />
-            </div>
-          </Transition>
-        </div>
-
-        <div class="cc-input-wrap">
+    <section v-if="active" class="cc-queue" aria-label="回复和待发消息">
+      <div class="cc-current">
+        <span role="status">
+          {{ active.stopping ? '正在停止当前回复…' : active.guide ? '正在按引导回复' : '正在回复' }}
+          <template v-if="waiting.length"> · {{ waiting.length }} 条待发</template>
+        </span>
+        <button type="button" :disabled="active.stopping || queueBusy"
+          @click="queueAction(stopActiveChatTurn)">停止回复</button>
+      </div>
+      <ol v-if="waiting.length" class="cc-waiting" aria-label="待发消息">
+        <li v-for="item in waiting" :key="item.id">
+          <span class="cc-order">{{ item.guide ? '引导' : item.position }}</span>
+          <span class="cc-preview" :title="item.message">{{ item.message || '图片' }}<template v-if="item.image_count"> · {{ item.image_count }} 张图</template></span>
+          <button v-if="!item.guide && !active.stopping" type="button" :disabled="queueBusy"
+            title="停止当前回复，优先处理这条消息" @click="queueAction(guideQueuedMessage, item.id)">改为引导</button>
+          <button type="button" :disabled="queueBusy" :title="item.guide ? '撤回这条引导，当前回复仍会停止' : '撤回待发消息'"
+            @click="queueAction(withdrawQueuedMessage, item.id)">撤回</button>
+        </li>
+      </ol>
+    </section>
+    <div class="cc-card" :class="{ compact }">
+      <div class="cc-input-wrap">
           <!-- 技能引用（D-XX）：这条消息挂了一个技能。星标 + 中文名 + ✕，
                和发送后正文里的 chip 同一套样式（全局 .skill-chip）。 -->
           <div v-if="pendingSkill" class="cc-skill-ref">
@@ -389,18 +403,18 @@ function onInput(e) {
               <AppIcon name="close" />
             </button>
           </div>
+          <slot name="attachments" />
           <textarea
             ref="textEl"
             v-model="text"
             class="cc-text"
             rows="1"
-            :placeholder="placeholder"
+            :placeholder="active ? '按回车排队，或用「引导」调整当前回复' : placeholder"
             @keydown="onKeydown"
             @input="onInput"
             @click="syncMention"
             @blur="mentionOpen = false"
           ></textarea>
-          <slot name="attachments" />
 
           <!-- / 候选：打 / 弹出技能清单 -->
           <Transition name="ccpop">
@@ -442,14 +456,29 @@ function onInput(e) {
               </button>
             </div>
           </Transition>
-        </div>
       </div>
 
-      <!-- 下：胶囊行 + 齿轮 + 发送 -->
+      <!-- 工具行：添加素材 / 模型选择 / 发送 -->
       <div class="cc-bottom">
         <div class="cc-pills">
-          <!-- 阶段状态不在这里重复：对话顶部 StatusStrip 已带光点+耗时，
-               输入条再挂一颗就是双份（用户指正 2026-11-13）。 -->
+          <div class="cc-plus-wrap">
+            <button
+              class="cc-plus"
+              type="button"
+              aria-label="添加素材"
+              title="添加素材"
+              :aria-expanded="menuOpen"
+              :disabled="busy"
+              @click.stop="toggleMenu"
+            >
+              <AppIcon name="plus" />
+            </button>
+            <Transition name="ccpop">
+              <div v-if="menuOpen" class="cc-menu" role="menu">
+                <slot name="menu" :close="() => (menuOpen = false)" />
+              </div>
+            </Transition>
+          </div>
           <!-- 模型：下拉内容 = 当前供应商在「模型设置」里配好的模型清单 -->
           <div class="cc-model-wrap">
             <button
@@ -458,9 +487,7 @@ function onInput(e) {
               title="选择对话模型"
               @click.stop="modelOpen = !modelOpen"
             >
-              <AppIcon name="gear" />
-              <!-- 徽标常驻「模型设置」：模型名太长显示不过来，徽标不塞具体名字，
-                   当前用了谁在面板三行里看（用户定，2026-11-12）。 -->
+              <AppIcon name="sparkle" />
               <span>{{ modelLabel || '对话模型' }}</span>
               <AppIcon name="chevron-down" class="cc-chev" />
             </button>
@@ -490,17 +517,22 @@ function onInput(e) {
         </div>
 
         <div class="cc-right">
+          <button v-if="active" class="cc-guide" type="button"
+            :disabled="!canSend || active.stopping || queueBusy"
+            title="停止当前回复，优先处理这条消息" aria-label="引导当前回复"
+            @click.stop="emit('guide')">引导</button>
           <!-- 输入卡不放第三个设置入口（2026-11-13 用户指正）：
                快速切模型走「模型设置」胶囊，完整设置走面板底部链接与页面顶栏齿轮。 -->
           <button
             class="cc-send"
             type="button"
             :disabled="!canSend"
-            :aria-label="canSend ? '发送' : '输入内容后发送'"
-            title="发送（Enter）"
+            :aria-label="active ? '排队发送' : canSend ? '发送' : '输入内容后发送'"
+            :title="active ? '排队发送（Enter）' : '发送（Enter）'"
             @click.stop="emit('send')"
           >
-            <AppIcon name="send" />
+            <span v-if="active">排队</span>
+            <AppIcon v-else name="send" />
           </button>
         </div>
       </div>
@@ -510,74 +542,63 @@ function onInput(e) {
 
 <style scoped>
 .cc { width: 100%; }
+.cc-queue {
+  margin: 0 4px 6px;
+  color: var(--muted); font-size: 12px; text-align: left;
+}
+.cc-current, .cc-waiting li { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.cc-current { justify-content: space-between; }
+.cc-waiting { max-height: min(18vh, 132px); overflow-y: auto; margin: 0; padding: 0; }
+.cc-waiting li { border-top: 1px solid var(--line); }
+.cc-order { color: var(--gold); font-variant-numeric: tabular-nums; }
+.cc-preview { min-width: 0; flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.cc-queue button, .cc-guide {
+  flex: none; padding: 5px; font: inherit; color: var(--muted);
+  background: transparent; border: 0; border-radius: var(--radius-sm); cursor: pointer;
+}
+.cc-queue button:not(:disabled):hover, .cc-guide:not(:disabled):hover { color: var(--ink); background: var(--sel-bg); }
+.cc-queue button:disabled, .cc-guide:disabled { opacity: .45; cursor: default; }
+.cc-guide { color: var(--gold); background: var(--gold-soft); padding: 0 10px; height: 32px; font-size: 13px; }
+.cc-right .cc-send:has(span) { width: auto; min-width: 48px; height: 32px; border-radius: var(--radius-sm); font-size: 13px; }
 
 .cc-card {
   position: relative;
-  border-radius: var(--radius-card);
-  padding: 14px 14px 12px;
+  display: flex; flex-direction: column;
+  border-radius: 16px;
+  padding: 14px 14px 10px;
   background: var(--surface);
   border: 1px solid var(--line);
-  box-shadow: var(--shadow-3);
-  transition: border-color 0.18s ease, background 0.18s ease;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .18);
+  transition: border-color .18s ease, background .18s ease, box-shadow .18s ease;
 }
 
-/* 聚焦态跟着厚实化走：旧版是半透明白纱（聚焦瞬间极光透出来，颜色跳变），
-   现在用亮一档的实面 --surface-2，只靠边框提亮表达「正在输入」。 */
 .cc-card:focus-within {
-  border-color: var(--line-strong);
-  background: var(--surface-2);
+  border-color: rgba(64, 158, 255, .48);
+  background: var(--surface);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .18), 0 0 0 3px rgba(64, 158, 255, .08);
 }
 
-.cc-top { display: flex; align-items: flex-start; gap: 12px; }
+.cc-card.compact { padding: 10px 10px 8px; border-radius: 14px; box-shadow: none; }
+.cc-card.compact .cc-text { min-height: 46px; max-height: 140px; font-size: 13.5px; line-height: 1.6; }
+.cc-card.compact .cc-bottom { margin-top: 4px; }
 
-.cc-plus-wrap { position: relative; flex: none; }
-
-.cc-plus {
-  width: 56px;
-  height: 56px;
-  border-radius: 14px;
-  display: grid;
-  place-items: center;
-  color: rgba(255, 255, 255, 0.82);
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.07);
-  cursor: pointer;
-  transition: background 0.16s ease, color 0.16s ease;
-}
-
-.cc-plus:hover:not(:disabled) { background: rgba(255, 255, 255, 0.17); color: #fff; }
-.cc-plus:disabled { opacity: 0.4; cursor: not-allowed; }
-
-.cc-menu {
-  position: absolute;
-  bottom: calc(100% + 10px);
-  left: 0;
-  min-width: 200px;
-  padding: 6px;
-  border-radius: var(--radius-lg);
-  background: rgba(22, 22, 28, 0.97);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: var(--shadow-3);
-  z-index: 30;
-}
-
-.cc-input-wrap { position: relative; flex: 1; min-width: 0; padding-top: 14px; }
+.cc-input-wrap { position: relative; min-width: 0; padding: 0 2px; }
 
 .cc-text {
+  display: block;
   width: 100%;
-  min-height: 84px;
+  min-height: 70px;
   max-height: 200px;
   resize: none;
   border: 0;
   outline: 0;
+  padding: 2px 2px 4px;
   background: transparent;
-  color: rgba(255, 255, 255, 0.94);
-  font-size: 14px;
-  line-height: 1.65;
+  color: var(--ink);
+  font-size: 14.5px;
+  line-height: 1.7;
   font-family: inherit;
 }
-/* 聚焦不给任何特效：全局 :focus-visible 的绿色光环套在输入框里会变成「框里还有框」。
-   卡片本身的 focus-within（底色微亮）已经够说明「正在输入」。 */
 .cc-text:focus,
 .cc-text:focus-visible {
   outline: none;
@@ -585,25 +606,57 @@ function onInput(e) {
   border: 0;
 }
 
-.cc-text::placeholder { color: rgba(255, 255, 255, 0.34); }
+.cc-text::placeholder { color: var(--dim); }
 
 .cc-bottom {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  margin-top: 12px;
+  gap: 10px;
+  margin-top: 6px;
 }
 
 .cc-pills {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   flex-wrap: wrap;
   min-width: 0;
 }
 
-.cc-chev { opacity: 0.5; }
+.cc-plus-wrap { position: relative; flex: none; }
+
+.cc-plus {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  background: rgba(255, 255, 255, .06);
+  border: none;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
+}
+.cc-plus:hover:not(:disabled) { background: rgba(255, 255, 255, .12); color: var(--ink); }
+.cc-plus:disabled { opacity: 0.4; cursor: not-allowed; }
+.cc-plus :deep(svg) { width: 16px; height: 16px; }
+
+.cc-menu {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 0;
+  min-width: 190px;
+  padding: 6px;
+  border-radius: var(--radius-lg);
+  background: var(--panel-solid);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--shadow-3);
+  z-index: 30;
+}
+
+.cc-chev { opacity: 0.55; width: 12px; height: 12px; }
 
 .cc-hint {
   font-size: 12px;
@@ -732,33 +785,30 @@ function onInput(e) {
 .pi-chev { width: 13px; height: 13px; flex: none; opacity: .5; }
 .cc-menu-sep { height: 1px; background: var(--line); margin: 4px 2px; }
 
-/* 发送：圆形箭头钮。
-   可用状态用**全站主行动绿**（--accent-grad，与首页 CTA 同一套渐变）——
-   自创的柠檬绿 (#d9f99d→#4ade80) 颜色难看，与首页也不像一家人；
-   回到设计系统的绿后既醒目又和首页一致。 */
+/* 发送：圆形蓝色主按钮（Toonflow 同款方形圆环箭头，禁用时为暗灰） */
 .cc-send {
-  width: 34px;
-  height: 34px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border-radius: 50%;
   display: grid;
   place-items: center;
-  background: rgba(255, 255, 255, .07);
-  border: 1px solid var(--line);
-  color: rgba(255, 255, 255, .34);
+  background: rgba(64, 158, 255, .2);
+  border: none;
+  color: rgba(255, 255, 255, .55);
   cursor: not-allowed;
-  transition: background 150ms var(--ease), color 150ms var(--ease),
-              border-color 150ms var(--ease), box-shadow 150ms var(--ease), filter 150ms var(--ease);
+  transition: background 150ms var(--ease), color 150ms var(--ease), box-shadow 150ms var(--ease);
 }
 .cc-send:not(:disabled) {
-  background: #fff;
-  border-color: transparent;
-  color: #0a0a0f;
+  background: var(--accent);
+  color: #fff;
   cursor: pointer;
+  box-shadow: 0 4px 14px rgba(64, 158, 255, .28);
 }
-.cc-send:not(:disabled):hover { background: rgba(255, 255, 255, 0.86); }
-.cc-send:not(:disabled):active { background: rgba(255, 255, 255, 0.78); }
-.cc-send .app-ic { width: 16px; height: 16px; transform: translateY(-0.5px); }
+.cc-send:not(:disabled):hover { background: var(--accent-hover); }
+.cc-send:not(:disabled):active { background: #2f8ae8; }
+.cc-send .app-ic { width: 17px; height: 17px; transform: translateY(-0.5px); }
+.cc-card.compact .cc-send { width: 34px; height: 34px; }
 
 .ccpop-enter-active,
 .ccpop-leave-active { transition: opacity 0.14s ease, transform 0.14s ease; }

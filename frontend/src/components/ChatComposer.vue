@@ -11,7 +11,7 @@
 
 import { ref, reactive, computed, watch, nextTick, onMounted, onUnmounted } from 'vue'
 import {
-  store, sendMessage, clearHint, loadModelStatus, loadProviders, loadSkills, notify, useSkill, watchChatQueue, stopActiveChatTurn,
+  store, sendMessage, clearHint, loadModelStatus, loadProviders, loadSkills, notify, useSkill, watchChatQueue,
 } from '../stores/app'
 import { api, uploadChatImage } from '../api'
 import ComposerCard from './ComposerCard.vue'
@@ -126,15 +126,11 @@ async function send(guide = false) {
   const requestId = draftSubmission.id
   sending.value = true
   try {
-    let result = await sendMessage(t, imageIds, used, guide, requestId)
-    if (result === 'full' && !guide) {
-      if (!window.confirm('等待消息已满。中断当前回复，将这条消息作为「引导」立即发送？')) return
-      result = await sendMessage(t, imageIds, used, true, requestId)
-    }
+    const result = await sendMessage(t, imageIds, used, guide, requestId)
     if (result !== true) return
     draftSubmission = null
     attachedImages.value.forEach((i) => URL.revokeObjectURL(i.preview))
-    text.value = ''
+    if (text.value.trim() === t) text.value = ''
     attachedImages.value = []
     refs.value = []
   } finally { sending.value = false }
@@ -161,8 +157,6 @@ watch(() => store.draftSeq, () => {
 
 <template>
   <div class="composer">
-    <button v-if="store.chatQueue?.active" type="button" :disabled="store.chatQueue.active.stopping"
-      @click="stopActiveChatTurn">{{ store.chatQueue.active.stopping ? '正在停止' : '停止当前回复' }}</button>
     <input
       ref="fileInput"
       type="file"
@@ -174,11 +168,13 @@ watch(() => store.draftSeq, () => {
     <ComposerCard
       ref="card"
       v-model:text="text"
-      placeholder="描述想法、贴剧本或上传参考 —— / 用技能 · @ 引素材 · ＋ 传图，和问剧 Agent 一起创作"
+      placeholder="描述想法，或输入 / 技能、@ 素材"
       :can-send="canSend"
       :busy="false"
+      compact
       :hint-text="store.hint"
       @send="send(false)"
+      @guide="send(true)"
       @open-settings="store.showSettings = true"
       @open-skills="emit('open-skills')"
       @focus-input="clearHint"
@@ -220,8 +216,6 @@ watch(() => store.draftSeq, () => {
         </div>
       </template>
     </ComposerCard>
-    <button v-if="store.chatQueue.active" class="guide-button" type="button"
-      :disabled="!canSend" @click="send(true)">引导当前回复</button>
   </div>
 </template>
 
@@ -235,12 +229,9 @@ watch(() => store.draftSeq, () => {
   max-width: var(--thread-w);
   margin: 0 auto;
 }
-.guide-button { display: block; margin: 8px auto 0; padding: 5px 12px; color: var(--ink);
-  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); cursor: pointer; }
-.guide-button:disabled { opacity: .45; cursor: default; }
 
 /* 待发送图片 */
-.image-strip { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.image-strip { display: flex; gap: 6px; flex-wrap: wrap; margin: 0 0 8px; }
 .image-thumb {
   position: relative; width: 56px; height: 56px; border-radius: var(--radius-md);
   overflow: hidden; border: 1px solid var(--line);

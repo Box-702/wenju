@@ -1,76 +1,71 @@
 /* =====================================================================
-   style.css —— 问剧设计系统
+   style.css —— 问剧设计系统（2026-12-21 对齐 Toonflow 视觉语言）
 
-   深色背景、低饱和边缘漫射与厚实面板；主操作使用白色。
-   圆角与描边保持统一，全局使用系统无衬线字体。
+   深色创作工作台：三级中性表面 + 单一蓝色强调，圆角统一（控件 8 / 卡片 12）。
+   首页与工作区共用同一套侧栏、卡片、输入卡与按钮，不再每个页面各写一套。
    ===================================================================== */
 
 /* ---------- 设计变量 ---------- */
 :root {
-  /* 表面：厚实面板（2026-11-13 用户指正「玻璃感太重、过于花哨」）。
-     旧半透明纱层（rgba 白 5% + blur18）全部退役：卡片/输入条/弹窗/抽屉
-     改用近不透明深面 --surface，极光背景只在页面底层透一口气。
-     需要完全实底的地方用 --panel-solid。 */
-  --bg: #08080c;
-  --surface: #14141b;
-  --surface-2: #1a1a23;
-  --panel: rgba(255, 255, 255, 0.052);
-  --panel2: rgba(255, 255, 255, 0.085);
-  --panel-solid: #16161d;
-  --line: rgba(255, 255, 255, 0.11);
-  --line-strong: rgba(255, 255, 255, 0.2);
+  /* 表面：三级深色层级（画布 / 卡片 / 浮起） */
+  --bg: #101113;
+  --surface: #17191c;
+  --surface-2: #1f2226;
+  --panel: rgba(255, 255, 255, 0.045);
+  --panel2: rgba(255, 255, 255, 0.075);
+  --panel-solid: #1a1c20;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-strong: rgba(255, 255, 255, 0.16);
   --code-bg: rgba(0, 0, 0, 0.32);
   --glass: blur(18px);
 
   /* 文字 */
-  --ink: rgba(255, 255, 255, 0.94);
-  --muted: rgba(255, 255, 255, 0.7);
-  --dim: rgba(255, 255, 255, 0.46);
+  --ink: #eceef2;
+  --muted: #a4a9b3;
+  --dim: #6f7580;
 
-  /* 主操作：白（2026-11-13 黑白化定稿：荧光绿退出，全站唯一亮色=白） */
-  --accent: #ffffff;
-  --accent-hover: rgba(255, 255, 255, 0.86);
-  --on-accent: #0a0a0f;
-  --accent-grad: #ffffff;
-  --accent-soft: rgba(255, 255, 255, 0.12);
+  /* 主行动：Toonflow 同款单一蓝（只用于主按钮/发送/选中/焦点，不做渐变） */
+  --accent: #409eff;
+  --accent-hover: #66b1ff;
+  --on-accent: #ffffff;
+  --accent-grad: var(--accent);
+  --accent-soft: rgba(64, 158, 255, 0.14);
 
-  /* 品牌色：克制的黄铜，只用于焦点 / 选中 / 等待态，不做发光 */
-  --gold: oklch(0.74 0.07 85);
-  --gold-soft: color-mix(in oklch, var(--gold) 14%, transparent);
+  /* 兼容旧变量名：原来指向黄铜的 --gold 统一改接到蓝色强调 */
+  --gold: #6db5ff;
+  --gold-soft: rgba(64, 158, 255, 0.12);
   --gold-glow: var(--gold);
-  --violet: oklch(0.66 0.06 305);
-  --violet-soft: color-mix(in oklch, var(--violet) 12%, transparent);
-  --cyan: oklch(0.70 0.06 220);
-  --cyan-soft: color-mix(in oklch, var(--cyan) 10%, transparent);
-  --amber: oklch(0.74 0.09 70);
-  --amber-soft: color-mix(in oklch, var(--amber) 10%, transparent);
-  --rose: oklch(0.66 0.09 8);
-  --rose-soft: color-mix(in oklch, var(--rose) 10%, transparent);
+  --violet: #8fa7d8;
+  --violet-soft: rgba(143, 167, 216, 0.12);
+  --cyan: #5fb6c8;
+  --cyan-soft: rgba(95, 182, 200, 0.10);
+  --amber: #e0a84f;
+  --amber-soft: rgba(224, 168, 79, 0.10);
+  --rose: #e06c6c;
+  --rose-soft: rgba(224, 108, 108, 0.10);
 
-  /* 选中态（2026-11-21 重做「白条亮字」，用户否掉金底金条光晕）：
-     --sel-bg 选中底（白 8%）· --sel-bar 选中条/勾（近白，不发光）·
-     --sel-line 选中卡边。全站选中/当前项统一按这套走。 */
-  --select: rgba(255, 255, 255, .1);
-  --sel-bg: rgba(255, 255, 255, .08);
-  --sel-bar: rgba(255, 255, 255, .92);
-  --sel-line: rgba(255, 255, 255, .32);
+  /* 选中态：蓝底 + 蓝字/蓝线 */
+  --select: rgba(255, 255, 255, 0.06);
+  --sel-bg: rgba(64, 158, 255, 0.12);
+  --sel-bar: #409eff;
+  --sel-line: rgba(64, 158, 255, 0.5);
 
-  /* 语义色（低饱和，深底可读） */
-  --ok: rgba(255, 255, 255, 0.88);
-  --warn: oklch(0.80 0.02 70);
-  --bad: oklch(0.78 0.02 25);
+  /* 语义色（低饱和） */
+  --ok: #55c98a;
+  --warn: #e0a84f;
+  --bad: #e06c6c;
 
   /* diff */
-  --diff-add-bg: rgba(255, 255, 255, .10);
-  --diff-del-bg: rgba(248, 113, 113, .16);
+  --diff-add-bg: rgba(85, 201, 138, 0.12);
+  --diff-del-bg: rgba(224, 108, 108, 0.14);
 
   /* 节拍语义 */
-  --act: oklch(0.80 0.02 92);
-  --dlg: var(--ok);
-  --cue: oklch(0.76 0.02 92);
+  --act: #e2c276;
+  --dlg: #9fd8bf;
+  --cue: #9cc2e8;
 
   /* 用户消息条 */
-  --user: rgba(255, 255, 255, .08);
+  --user: rgba(255, 255, 255, 0.06);
   --user-line: var(--line);
 
   /* 兼容旧组件 */
@@ -84,28 +79,27 @@
   /* 动效：只表达状态，不做表演 */
   --ease: cubic-bezier(0.25, 1, 0.5, 1);
   --ease-bounce: var(--ease);
-  --dur: 130ms;
+  --dur: 140ms;
   --dur-slow: 220ms;
 
   /* ---------- 结构化设计变量 ---------- */
   --space-1: 4px;  --space-2: 8px;  --space-3: 12px; --space-4: 16px;
   --space-5: 24px; --space-6: 32px; --space-7: 48px; --space-8: 64px;
-  /* 圆角：按参考图的比例——卡片大圆角、控件中等圆角，全都没有药丸。
-     （2026-11-08 先一刀切到 4/3px 是过头了：那本来是给「分类页签」定的，
-     不该把卡片和控件一起缩成硬边；用户反馈「和参考图不融入」后调回。） */
-  --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px; --radius-card: 20px;
+  /* 圆角：控件 8px / 卡片 12px / 浮层 14px（Toonflow 的统一圆角语言） */
+  --radius-sm: 6px; --radius-md: 8px; --radius-lg: 12px; --radius-card: 12px;
   --radius-full: 999px;
-  --shadow-1: 0 1px 4px rgba(0, 0, 0, .3);
-  --shadow-2: 0 10px 30px rgba(0, 0, 0, .34);
-  --shadow-3: 0 18px 60px rgba(0, 0, 0, .42);
+  --shadow-1: 0 1px 4px rgba(0, 0, 0, .28);
+  --shadow-2: 0 8px 24px rgba(0, 0, 0, .28);
+  --shadow-3: 0 18px 56px rgba(0, 0, 0, .42);
   --fs-xs: 11.5px; --fs-sm: 12.5px; --fs-md: 13.5px; --fs-lg: 15px;
-  --fs-xl: 18px;   --fs-title: 22px; --fs-display: 34px;
+  --fs-xl: 18px;   --fs-title: 22px; --fs-display: 28px;
   --lh-body: 1.7; --lh-tight: 1.35;
   --control-h: 34px;
-  --thread-w: 900px;   /* 对话内容列宽：输入卡片与对话流同宽、同时居中 */
+  --thread-w: 820px;   /* 对话内容列宽：输入卡片与对话流同宽、同时居中 */
   --tap: 40px;
-  --header-h: 46px;
-  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px rgba(255, 255, 255, .55);
+  --header-h: 48px;
+  --sidebar-w: 232px;
+  --focus-ring: 0 0 0 2px var(--bg), 0 0 0 4px rgba(64, 158, 255, .6);
 
   /* 字体：全部系统无衬线 */
   --mono: Consolas, "JetBrains Mono", "Courier New", monospace;
@@ -152,55 +146,47 @@ body.layout-resizing { cursor: col-resize; user-select: none; }
 }
 
 /* ---------- 按钮系统 ---------- */
-/* 基础按钮 = 中性胶囊（不是主行动）。主行动要显式加 .primary / .cta。
-   无边框（2026-11-21 用户指正：到处描边「盒子味」重且加不好）——
-   按钮的边界感只靠底色深浅：静置白 6%、hover 10%、active 14%。 */
+/* 基础按钮：无描边，靠底色层级表达边界。主行动 = 蓝色实底（Toonflow 语言）。 */
 button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   background: rgba(255, 255, 255, 0.06); color: var(--ink);
   border: none;
-  padding: 6px 12px; border-radius: var(--radius-md); font-size: 12.5px;
+  padding: 6px 12px; border-radius: var(--radius-md); font-size: 12.5px; line-height: 1.3;
   font-weight: 500; cursor: pointer; font-family: inherit;
-  transition: background-color 130ms var(--ease), color 130ms var(--ease), opacity 130ms var(--ease);
+  transition: background-color 140ms var(--ease), color 140ms var(--ease), opacity 140ms var(--ease);
 }
-/* 主行动：白色实底（2026-11-13 用户指正：绿色发光「太花哨」，按钮要
-   白/黑清晰简洁）。全站唯一亮按钮 = 白底黑字，无光晕。 */
 button.primary {
-  background: #fff; color: #0a0a0f;
+  background: var(--accent); color: var(--on-accent);
 }
-button.primary:hover:not(:disabled) { background: rgba(255, 255, 255, 0.86); }
-button.primary:active:not(:disabled) { background: rgba(255, 255, 255, 0.78); }
-/* 基础层 hover/active 用 :where() 压到零特异性：
-   只对「没有自己背景样式的裸按钮」生效——任何组件只要自定义了背景，
-   就自动免疫米白悬停填充（否则卡片类按钮悬停会被染成米白、文字反色不可读） */
+button.primary:hover:not(:disabled) { background: var(--accent-hover); }
+button.primary:active:not(:disabled) { background: #2f8ae8; }
+/* 基础层 hover/active 用 :where() 压到零特异性：只对没有自定义背景的裸按钮生效 */
 button:where(:hover):not(:disabled) { background: rgba(255, 255, 255, 0.1); }
 button:where(:active):not(:disabled) { background: rgba(255, 255, 255, 0.14); }
-/* ok/danger 去荧光（2026-11-13 用户指正：UI 里不要荧光感红绿）：
-   中性描边 + 语义只靠文字，不靠颜色。 */
 button.ok { background: rgba(255, 255, 255, 0.1); color: var(--ink); }
 button.ok:hover:not(:disabled) { background: rgba(255, 255, 255, 0.16); }
 button.danger { background: transparent; color: var(--muted); }
-button.danger:hover:not(:disabled) { background: rgba(255, 255, 255, .07); color: var(--ink); }
+button.danger:hover:not(:disabled) { background: rgba(224, 108, 108, .15); color: #ffb2b2; }
 button.ghost { background: transparent; color: var(--muted); font-weight: 400; }
 button.ghost:hover:not(:disabled) { background: rgba(255, 255, 255, .07); color: var(--ink); }
 button.ghost:active:not(:disabled) { background: rgba(255, 255, 255, .11); }
-button.small { padding: 3px 8px; font-size: 11.5px; }
-/* 虚线按钮退役（用户指正）：dashed 类保留兼容，样式改正常实线 */
+button.small { padding: 4px 9px; font-size: 12px; }
 button.dashed { border-style: none; }
-button:disabled { opacity: 0.45; cursor: not-allowed; }
+button:disabled { opacity: 0.42; cursor: not-allowed; }
 
 .mono { font-family: var(--mono); font-size: 11.5px; letter-spacing: -0.2px; }
 
 /* ---------- 输入控件 ---------- */
 input, textarea, select {
-  background: rgba(0, 0, 0, .3); border: 1px solid var(--line); color: var(--ink);
+  background: rgba(0, 0, 0, .24); border: 1px solid var(--line); color: var(--ink);
   border-radius: var(--radius-md); padding: 6px 10px; font-size: 13px; font-family: inherit;
   transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
 }
 input:hover:not(:disabled):not(:focus), textarea:hover:not(:disabled):not(:focus) { border-color: var(--line-strong); }
 input:focus, textarea:focus, select:focus {
   outline: none;
-  border-color: var(--line-strong);
-  box-shadow: 0 0 0 2px rgba(255, 255, 255, .12);
+  border-color: color-mix(in srgb, var(--accent) 60%, var(--line));
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 textarea { resize: vertical; }
 input[type="checkbox"] { accent-color: var(--sel-bar); }
@@ -253,9 +239,9 @@ select option, select optgroup { background: var(--panel-solid); color: var(--in
 /* ---------- 卡片 ---------- */
 .card {
   background: var(--surface); border: 1px solid var(--line);
-  border-radius: var(--radius-card); padding: 14px 16px; margin-top: 8px;
-  box-shadow: var(--shadow-2);
-  transition: border-color 130ms var(--ease), background 130ms var(--ease);
+  border-radius: var(--radius-card); padding: 16px 18px; margin-top: 10px;
+  box-shadow: none;
+  transition: border-color 140ms var(--ease), background 140ms var(--ease);
 }
 .card:hover { border-color: var(--line-strong); }
 .card h3 { font-size: 13px; margin: 0 0 8px; color: var(--ink); font-weight: 600; }
@@ -294,11 +280,12 @@ select option, select optgroup { background: var(--panel-solid); color: var(--in
 @keyframes blink { 0%, 80%, 100% { opacity: 0.2; } 40% { opacity: 1; } }
 
 /* ---------- Markdown 渲染 ---------- */
-.md h1, .md h2, .md h3, .md h4 { color: var(--ink); margin: 14px 0 8px; line-height: 1.35; }.md h1 { font-size: 20px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
-.md h2 { font-size: 17.5px; }
-.md h3 { font-size: 16px; }
-.md h4 { font-size: 15px; }
-.md p { margin: 9px 0; }
+.md h1, .md h2, .md h3, .md h4 { color: var(--ink); margin: 14px 0 7px; line-height: 1.4; font-weight: 600; }
+.md h1 { font-size: 18px; border-bottom: 1px solid var(--line); padding-bottom: 6px; }
+.md h2 { font-size: 16px; }
+.md h3 { font-size: 14.5px; }
+.md h4 { font-size: 14px; }
+.md p { margin: 8px 0; }
 .md ul, .md ol { margin: 7px 0; padding-left: 22px; }
 .md li { margin: 3px 0; }
 .md strong { color: var(--ink); font-weight: 600; }
@@ -329,8 +316,8 @@ select option, select optgroup { background: var(--panel-solid); color: var(--in
 .skill-chip {
   display: inline-flex; align-items: center; gap: 4px;
   padding: 1px 8px 1px 6px; margin: 0 2px;
-  border: 1px solid color-mix(in oklch, var(--gold) 42%, transparent);
-  border-radius: 999px;
+  border: none;
+  border-radius: 6px;
   background: var(--gold-soft);
   color: var(--gold);
   font-size: 0.92em; line-height: 1.5;
@@ -339,38 +326,35 @@ select option, select optgroup { background: var(--panel-solid); color: var(--in
 .skill-chip .skill-ic { width: 1em; height: 1em; flex: none; opacity: 0.9; }
 .skill-chip .skill-name { font-weight: 500; }
 
-/* ---------- 分类页签：编号 + 文字 + 底部亮线（全站复用这套） ----------
-   原来是「圆角容器 + 胶囊高亮」（分段控件），用户不喜欢胶囊感；
-   现在是最安静的下划线式：金色编号 + 文字，选中项亮起来 + 底部一道亮线。
-   产出页（剧本/场景/视频）最先用这套，后来上下文侧栏、设置页都换成它。 */
+/* ---------- 分类页签：Toonflow 式分段筛选（圆角 8px，选中浅底 + 亮字） ----------
+   全站统一一套：产出页（剧本/设定）、资产库类型、设置页、上下文侧栏全部复用。 */
 .seg-tabs {
-  display: flex; align-items: stretch; gap: 2px;
-  border-bottom: 1px solid var(--line);
+  display: flex; align-items: center; gap: 4px;
+  border-bottom: none;
   overflow-x: auto; scrollbar-width: none;
 }
 .seg-tabs::-webkit-scrollbar { display: none; }
 .seg-tab {
   position: relative;
-  background: transparent; border: 0; border-radius: 0;
-  padding: 8px 12px; min-height: 34px;
+  background: transparent; border: 0; border-radius: var(--radius-md);
+  padding: 0 12px; height: 32px; min-height: 32px;
   color: var(--muted); font-size: 12.5px; font-weight: 400; letter-spacing: 0;
   cursor: pointer; white-space: nowrap;
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-  transition: color 130ms var(--ease), border-color 130ms var(--ease);
+  border-bottom: none; margin-bottom: 0;
+  transition: color 140ms var(--ease), background 140ms var(--ease);
 }
-.seg-tab:hover:not(:disabled) { background: transparent; color: var(--ink); }
-.seg-tab:active:not(:disabled) { background: transparent; }
+.seg-tab:hover:not(:disabled) { background: rgba(255, 255, 255, .05); color: var(--ink); }
+.seg-tab:active:not(:disabled) { background: rgba(255, 255, 255, .08); }
 .seg-tab.active {
   color: var(--ink); font-weight: 500;
-  border-bottom-color: var(--accent);
-  background: transparent;
+  background: rgba(255, 255, 255, .09);
 }
-/* 分类编号：金色等宽小字（01 / 02 / 03） */
+/* 分类编号：弱化小字，不再用金色抢戏 */
 .seg-num {
-  color: var(--gold); font: 700 9px/1 var(--mono);
-  letter-spacing: .08em; margin-right: 6px;
+  color: var(--dim); font: 500 10px/1 var(--mono);
+  letter-spacing: .04em; margin-right: 6px;
 }
+.seg-tab.active .seg-num { color: var(--accent); }
 
 /* ---------- 字体：全局无衬线（楷书已移除） ---------- */
 .pane-left, .viewer, .composer, header {
@@ -382,46 +366,29 @@ select option, select optgroup { background: var(--panel-solid); color: var(--in
    共享工具类：背景 / 面板 / 参数胶囊 / 主行动
    ===================================================================== */
 
-/* ---------- 背景：低饱和的边缘漫射，与工作台的深色面板衔接 ---------- */
+/* ---------- 背景：Toonflow 式暗场 + 右侧点阵（不抢内容） ---------- */
 .aurora {
   position: fixed;
   inset: 0;
   pointer-events: none;
   z-index: 0;
   overflow: hidden;
-  background: radial-gradient(ellipse at 50% 0%, #111119 0%, var(--bg) 65%);
+  background:
+    radial-gradient(1000px 600px at 82% -10%, rgba(64, 158, 255, .10), transparent 70%),
+    radial-gradient(700px 420px at 10% 112%, rgba(64, 158, 255, .05), transparent 72%),
+    var(--bg);
 }
-.aurora .blob {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(120px);
-  opacity: .34;
-}
-.aurora .blob-blue {
-  width: 900px; height: 700px; top: -320px; left: -220px;
-  background: radial-gradient(circle at 50% 50%, #344055, transparent 68%);
-}
-.aurora .blob-violet {
-  width: 820px; height: 620px; top: -300px; right: -60px;
-  background: radial-gradient(circle at 50% 50%, #514057, transparent 68%);
-}
-.aurora .blob-red {
-  width: 900px; height: 640px; right: -220px; bottom: -360px;
-  background: radial-gradient(circle at 50% 50%, #594544, transparent 68%);
-}
-.aurora .blob-teal {
-  width: 700px; height: 540px; left: 2%; bottom: -360px;
-  background: radial-gradient(circle at 50% 50%, #314b4b, transparent 68%);
-}
+.aurora .blob { display: none; }
 .aurora .grain {
-  position: absolute; inset: 0; opacity: .035;
-  background-image: radial-gradient(rgba(255, 255, 255, .2) 1px, transparent 1px);
-  background-size: 3px 3px;
-  mix-blend-mode: overlay;
+  position: absolute;
+  top: -5%; right: -4%; width: 72%; height: 105%;
+  opacity: .42;
+  background-image: radial-gradient(rgba(255, 255, 255, .28) 1px, transparent 1px);
+  background-size: 7px 7px;
+  -webkit-mask-image: radial-gradient(ellipse 52% 56% at 66% 42%, #000 0%, transparent 74%);
+  mask-image: radial-gradient(ellipse 52% 56% at 66% 42%, #000 0%, transparent 74%);
 }
-/* 工作区用的弱化版：光斑更淡、更靠边，不抢内容 */
-.aurora.soft .blob { opacity: .18; filter: blur(140px); }
-.aurora.soft .grain { opacity: .025; }
+.aurora.soft .grain { opacity: .20; }
 
 /* ---------- 厚面板（原玻璃面板：2026-11-13 去玻璃感，类名沿用兼容旧模板） ---------- */
 .glass {
@@ -432,15 +399,15 @@ select option, select optgroup { background: var(--panel-solid); color: var(--in
 
 /* ---------- 参数胶囊（首页与工作区共用） ---------- */
 .chip {
-  display: inline-flex; align-items: center; gap: 7px;
-  height: 36px; padding: 0 13px; border-radius: var(--radius-md);
-  border: 1px solid var(--line);
-  background: rgba(255, 255, 255, .05);
-  color: var(--muted); font-size: 13px; font-family: inherit;
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 32px; padding: 0 10px; border-radius: var(--radius-md);
+  border: none;
+  background: transparent;
+  color: var(--muted); font-size: 12.5px; font-family: inherit;
   cursor: pointer;
-  transition: background 130ms var(--ease), color 130ms var(--ease), border-color 130ms var(--ease);
+  transition: background 140ms var(--ease), color 140ms var(--ease);
 }
-.chip:hover { background: rgba(255, 255, 255, .1); color: var(--ink); border-color: var(--line-strong); }
+.chip:hover { background: rgba(255, 255, 255, .07); color: var(--ink); }
 .chip .app-ic { opacity: .72; }
 
 /* ---------- 菜单行：全站统一（样板 = 输入区的模型下拉） ----------
@@ -457,16 +424,15 @@ select option, select optgroup { background: var(--panel-solid); color: var(--in
 .menu-item:hover { background: rgba(255, 255, 255, .08); color: var(--ink); }
 .menu-item.on { color: var(--ink); background: rgba(255, 255, 255, .08); }
 
-/* ---------- 主行动 ---------- */
-/* 与 button.primary 同一口径：白底黑字，无光晕（2026-11-13 去花哨） */
+/* ---------- 主行动（与 button.primary 同一口径：蓝色实底） ---------- */
 .cta {
-  background: #fff; color: #0a0a0f;
+  background: var(--accent); color: var(--on-accent);
   border: 1px solid transparent; border-radius: var(--radius-md);
-  font-weight: 600; letter-spacing: .03em;
-  transition: background 130ms var(--ease), transform 130ms var(--ease), opacity 130ms var(--ease);
+  font-weight: 600; letter-spacing: .02em;
+  transition: background 140ms var(--ease), opacity 140ms var(--ease);
 }
-.cta:hover:not(:disabled) { background: rgba(255, 255, 255, 0.86); }
-.cta:active:not(:disabled) { transform: translateY(1px); background: rgba(255, 255, 255, 0.78); }
+.cta:hover:not(:disabled) { background: var(--accent-hover); }
+.cta:active:not(:disabled) { background: #2f8ae8; }
 .cta:disabled { opacity: .42; cursor: not-allowed; }
 
 /* =====================================================================
@@ -484,9 +450,9 @@ select option, select optgroup { background: var(--panel-solid); color: var(--in
 .modal-card {
   width: min(560px, 94vw); max-height: 88vh; overflow-y: auto;
   padding: 20px 22px 18px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
+  background: var(--panel-solid);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
   box-shadow: var(--shadow-3);
   animation: modal-pop 180ms var(--ease);
 }

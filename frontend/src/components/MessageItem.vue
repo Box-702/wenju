@@ -207,7 +207,7 @@ onUnmounted(() => clearTimeout(copiedTimer))
       </div>
 
       <!-- 工作步骤面板 -->
-      <div v-if="stepEvents.length" class="steps-panel">
+      <div v-if="mergedSteps.length" class="steps-panel">
         <div class="steps-header" @click="canToggleSteps && (stepsExpanded = !stepsExpanded)"
              :class="{ togglable: canToggleSteps }">
           <span class="steps-icon">{{ message.streaming ? '· · ·' : '✓' }}</span>
@@ -260,20 +260,19 @@ onUnmounted(() => clearTimeout(copiedTimer))
 </template>
 
 <style scoped>
-.msg { display: flex; flex-direction: column; width: 100%; margin-bottom: 16px; }
+.msg { display: flex; flex-direction: column; width: 100%; margin-bottom: 18px; }
 .msg.user { align-items: flex-end; }
 .msg.agent { align-items: stretch; }
 
-/* 用户指令条 */
+/* 用户消息：右对齐气泡 */
 .cmd-bar {
   display: inline-flex; align-items: baseline; gap: 8px;
-  max-width: min(82%, 620px); padding: 10px 15px;
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg); border-bottom-right-radius: 5px;
-  box-shadow: var(--shadow-2);
+  max-width: min(86%, 560px); padding: 9px 13px;
+  background: #232731;
+  border: none;
+  border-radius: 12px; border-bottom-right-radius: 4px;
 }
-.cmd-text { font-size: 15px; color: var(--ink); line-height: 1.7; font-weight: 400; white-space: pre-wrap; word-break: break-word; }
+.cmd-text { font-size: 13.5px; color: var(--ink); line-height: 1.65; font-weight: 400; white-space: pre-wrap; word-break: break-word; }
 
 /* 用户消息附带的图片 */
 .cmd-images { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; margin-bottom: 6px; }
@@ -285,8 +284,8 @@ onUnmounted(() => clearTimeout(copiedTimer))
    目的是让用户看懂「这一步在做什么」，而不是看一堆英文工具名。 */
 .steps-panel {
   margin-bottom: 10px;
-  border-left: 1px solid var(--line);
-  padding-left: 12px;
+  border-left: 1px solid var(--line-strong);
+  padding-left: 11px;
 }
 .steps-header {
   display: flex; align-items: center; gap: 8px; padding: 2px 0;
@@ -336,11 +335,9 @@ onUnmounted(() => clearTimeout(copiedTimer))
 
 /* Agent 正文 */
 .agent-body { display: flex; flex-direction: column; min-width: 0; max-width: 100%; position: relative; }
-/* 聊天正文：字号比一般 UI 大一档（阅读为主），行距宽松，字重用常规。
-   太小的字在中文下会发糊，太粗的字压行——长段落尤其明显。 */
 .content {
-  display: block; min-width: 0; max-width: 74ch; word-break: break-word; text-align: left;
-  font-size: 15.5px; line-height: 1.85; font-weight: 400; color: var(--ink);
+  display: block; min-width: 0; max-width: none; word-break: break-word; text-align: left;
+  font-size: 14px; line-height: 1.78; font-weight: 400; color: var(--ink);
 }
 /* 消息头：模型徽标 · 处理耗时 · 操作 */
 .msg-meta {

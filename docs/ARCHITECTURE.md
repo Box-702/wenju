@@ -82,6 +82,8 @@ N2D/                          小说→成片直跑工作流（体检/批处理�
 └── probe_seedance.py         Seedance 适配器校准探针（真 key 打最小任务对字段）
 
 evals/                        评测工具（不被 app/ 运行时反向依赖）
+├── context_baseline.py       摘要事实、偏好变更、未决与注入真实模型基线（隔离内存库、预算上限、人工复核）
+├── semantic_evidence.py      所选来源语义建议的合成案例与预算控制（人工复核）
 ├── agent_baseline.py         25 条既有回归组成的零费用 Agent 执行闸门基线
 ├── agent_baseline_cases.json 场景、来源、测试目标的固定清单
 ├── agent_cases.json          10 条单轮轨迹用例
@@ -126,6 +128,21 @@ api/
 ├── cast.py        资产库：角色形象 / 声音 / 图片 / 场景的唯一入口
 ├── assets.py      项目媒体素材入库（只有「上传」一条通道，见 D-37）
 └── video.py       Provider / 模型偏好 / 视频版本 / 生成任务
+```
+
+前端外壳（`frontend/src/`，Vue 3 轻量单页，无 Pinia / Vue Router）：
+
+```
+App.vue                    根布局：全局侧栏 + 主区；首页 / 工作区 / 整页浮层（D-116）
+components/AppSidebar.vue  全局左侧导航（首页/作品/素材库/技能/设置；工作区视图+当前作品+批次状态）
+components/HomePage.vue    首页：标题、主输入卡、最近作品封面卡网格
+components/ComposerCard.vue 首页/对话共用输入卡（附件/模型/发送，compact 紧凑版）
+components/workbench/      WorkbenchView 分发：OverviewView / ScriptView / RolesView / EpisodesView / ClipsView
+components/workbench/AgentPanel.vue 右侧常驻对话面板（ChatThread + ChatComposer）
+components/workbench/ScriptHistoryPanel.vue 剧本修改历史（只读版本预览）
+style.css                  全局设计令牌与共享控件（暗色三级表面 + 单一蓝色强调）
+stores/app.js              单例 reactive store + 业务动作
+nav.js                     视图状态 ↔ location.hash（不引路由库，D-06）
 ```
 
 **依赖方向（单向向下，不允许反向或跨层回指）**
@@ -371,7 +388,7 @@ render_skill() 取 SKILL.md 全文 → 拼进 system prompt → llm.chat() 一�
 | 机制 | 说明 |
 |---|---|
 | 三层用户记忆 | `global → project → conversation` 三种作用域，由 `remember` / `recall` 两个工具读写；按作用域注入系统提示 |
-| 滚动摘要 | 超过阈值把旧消息压成 ≤300 字事实清单（存 `conversations.summary_json`），**替代「掐头丢弃」**，长对话不丢事实 |
+| 滚动摘要 | 超过阈值把旧消息压成目标 ≤300 字的事实清单（存 `conversations.summary_json`）；超长消息每轮分段处理，全部完成后才覆盖；保存有限的输入消息 ID 并标明清单是否完整，ID 仅为候选来源；可按摘要条目与候选原文核对字面位置并检测原文改变；用户可主动请求所选来源（全文合计最多 12000 字）的模型关系建议，结果不等于事实证明；原始历史仍是权威，摘要可能遗漏或编造事实 |
 | 审阅决策自动学习 | 用户在审阅卡片上的接受/拒绝决策会被提炼成偏好记忆 |
 
 记忆是**按需加载**的：只有需要时才从 DB 读，不常驻上下文。

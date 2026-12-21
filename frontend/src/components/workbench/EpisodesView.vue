@@ -136,25 +136,31 @@ function play(ep) {
 </template>
 
 <style scoped>
-.episodes { flex: 1; min-height: 0; overflow: auto; padding: 22px 26px 40px; }
+.episodes { flex: 1; min-height: 0; overflow: auto; padding: 28px clamp(22px, 3vw, 36px) 48px; }
 .ev-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
-.ev-head h2 { margin: 0; font-size: 20px; font-weight: 600; }
-.ev-head p { margin: 6px 0 0; color: var(--muted); font-size: 12.5px; }
-.ev-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; margin-top: 20px; }
-.ev-card { padding: 14px 16px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); }
-.ev-card.active { border-color: var(--line-strong); background: var(--sel-bg); }
-.ev-card.done { border-color: color-mix(in oklch, var(--ok, #58a86a) 45%, var(--line)); }
+.ev-head h2 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -.01em; }
+.ev-head p { margin: 8px 0 0; color: var(--muted); font-size: 13px; }
+.ev-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 16px; margin-top: 22px; }
+.ev-card {
+  padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--surface);
+  transition: border-color 150ms var(--ease), background 150ms var(--ease);
+}
+.ev-card:hover { border-color: var(--line-strong); background: #1a1d21; }
+.ev-card.active { border-color: var(--sel-line); background: rgba(64, 158, 255, .045); }
+.ev-card.done { border-color: rgba(85, 201, 138, .3); }
 .ev-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.ev-status { font-size: 11.5px; padding: 2px 7px; border-radius: 999px; border: 1px solid var(--line); }
-.ev-status.ok { color: var(--ok, #58a86a); border-color: color-mix(in oklch, var(--ok, #58a86a) 45%, var(--line)); }
-.ev-status.warn { color: var(--warn, #c99a2e); border-color: color-mix(in oklch, var(--warn, #c99a2e) 45%, var(--line)); }
+.ev-top strong { font-size: 15px; font-weight: 600; }
+.ev-status { font-size: 11.5px; padding: 2px 8px; border-radius: 6px; border: none; background: rgba(255, 255, 255, .06); color: var(--muted); }
+.ev-status.ok { color: var(--ok); background: rgba(85, 201, 138, .1); }
+.ev-status.warn { color: var(--warn); background: rgba(224, 168, 79, .1); }
 .ev-status.dim { color: var(--muted); }
-.ev-stats { display: flex; gap: 12px; margin-top: 12px; color: var(--muted); font-size: 12px; }
-.ev-bar { height: 3px; margin-top: 12px; background: var(--surface-2); border-radius: 999px; overflow: hidden; }
-.ev-bar i { display: block; height: 100%; background: var(--sel-bar); }
-.ev-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; }
+.ev-stats { display: flex; gap: 14px; margin-top: 12px; color: var(--muted); font-size: 12.5px; }
+.ev-bar { height: 4px; margin-top: 12px; background: rgba(255, 255, 255, .07); border-radius: 999px; overflow: hidden; }
+.ev-bar i { display: block; height: 100%; background: var(--accent); transition: width 200ms var(--ease); }
+.ev-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; }
 .ev-actions { display: flex; gap: 6px; flex: none; }
-.ev-note { color: var(--muted); font-size: 11.5px; }
+.ev-note { color: var(--muted); font-size: 12px; }
 .ev-empty, .ev-error { margin-top: 30px; color: var(--muted); font-size: 13px; }
 .ev-error { color: var(--warn, #c99a2e); }
 </style>

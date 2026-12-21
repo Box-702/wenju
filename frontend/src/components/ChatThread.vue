@@ -10,11 +10,11 @@
 //     「回到最新」悬浮按钮；切换对话或发送消息时强制回底部。
 // =====================================================================
 
-import { ref, computed, watch, nextTick } from 'vue'
+import { ref, computed, watch, nextTick, onMounted } from 'vue'
 import MessageItem from './MessageItem.vue'
 import StatusStrip from './StatusStrip.vue'
 import WelcomeHero from './WelcomeHero.vue'
-import { store, focusComposer, withdrawQueuedMessage } from '../stores/app'
+import { store, focusComposer } from '../stores/app'
 import AppIcon from './AppIcon.vue'
 
 const thread = ref(null)        // 滚动容器
@@ -57,6 +57,7 @@ function jumpToLatest() {
 }
 
 // 流式内容增长：仅当用户停在底部才跟随滚动
+onMounted(toBottom)
 watch(() => store.messages.map((m) => m.content + m.events.length + m.payloads.length).join('|'),
   () => { if (nearBottom.value) toBottom() })
 
@@ -100,10 +101,6 @@ watch(() => store.messages.length, () => { nearBottom.value = true; toBottom() }
         <template v-else>
           <MessageItem v-for="(m, i) in store.messages" :key="i" :message="m" />
         </template>
-        <div v-for="item in store.chatQueue.waiting" :key="item.id" class="queued-message">
-          <span>排队第 {{ item.position }} 条{{ item.guide ? ' · 引导' : '' }}：{{ item.message }}</span>
-          <button type="button" @click="withdrawQueuedMessage(item.id)">撤回</button>
-        </div>
       </div>
     </div>
 
@@ -116,46 +113,39 @@ watch(() => store.messages.length, () => { nearBottom.value = true; toBottom() }
 .thread-wrap { flex: 1; min-height: 0; position: relative; display: flex; }
 .thread { flex: 1; overflow-y: auto; padding: 28px clamp(var(--space-4), 4vw, 42px) 14px; }
 .thread-inner { max-width: var(--thread-w); margin: 0 auto; }
-.queued-message { display: flex; justify-content: space-between; gap: 12px; padding: 10px;
-  margin: 8px 0; border: 1px solid var(--line); border-radius: var(--radius-sm); color: var(--muted); }
-.queued-message button { flex: none; cursor: pointer; }
-.thread-inner { max-width: var(--thread-w); margin: 0 auto; }
 
 /* 编辑态空对话：轻量、有上下文、有下一步 */
 .editing-empty {
-  padding: var(--space-7) var(--space-2) var(--space-6);
+  padding: 44px var(--space-3) 32px;
   text-align: center;
-  display: flex; flex-direction: column; align-items: center; gap: var(--space-3);
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
 }
-.ee-title { margin: 0; font-size: var(--fs-title); font-weight: 700; color: var(--ink); }
-.ee-sub { margin: 0; color: var(--muted); font-size: var(--fs-md); line-height: var(--lh-body); }
+.ee-title { margin: 0; font-size: 17px; font-weight: 600; color: var(--ink); }
+.ee-sub { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.65; }
 .ee-suggestions {
-  display: flex; gap: var(--space-2); flex-wrap: wrap; justify-content: center;
-  margin-top: var(--space-2);
+  display: flex; gap: 8px; flex-wrap: wrap; justify-content: center;
+  margin-top: 8px;
 }
 .ee-chip {
-  min-height: 34px;
-  padding: 0 var(--space-4);
-  background: rgba(255, 255, 255, .05);
-  border: 1px solid var(--line);
+  min-height: 32px; height: auto; padding: 6px 12px;
+  background: rgba(255, 255, 255, .045);
+  border: none;
   border-radius: var(--radius-md);
   color: var(--muted);
-  font-size: var(--fs-sm);
-  font-weight: 400;
-  transition: color var(--dur) var(--ease), border-color var(--dur) var(--ease), background var(--dur) var(--ease);
+  font-size: 12.5px; font-weight: 400; white-space: normal;
+  transition: color var(--dur) var(--ease), background var(--dur) var(--ease);
 }
 .ee-chip:hover:not(:disabled) {
   color: var(--ink);
-  border-color: var(--line-strong);
-  background: rgba(255, 255, 255, .1);
+  background: rgba(255, 255, 255, .09);
 }
 .ee-focus {
-  margin-top: var(--space-3); min-height: 42px; padding: 0 var(--space-6);
-  border-radius: var(--radius-md); font-size: var(--fs-md); font-weight: 500;
-  background: rgba(255, 255, 255, .07);
-  border-color: var(--line-strong);
+  margin-top: 10px; min-height: 38px; padding: 0 20px;
+  border-radius: var(--radius-md); font-size: 13px; font-weight: 500;
+  background: var(--accent-soft); color: var(--accent);
+  border: none;
 }
-.ee-focus:hover:not(:disabled) { background: rgba(255, 255, 255, .13); }
+.ee-focus:hover:not(:disabled) { background: rgba(64, 158, 255, .22); color: #fff; }
 
 /* 回到最新：悬浮在对话区底部中央 */
 .jump {

@@ -28,17 +28,38 @@
     </div>
 
     <!-- 作品列表（每个作品一个工作区） -->
-    <div v-if="section === 'all' || section === 'tasks'" class="panel-section">
-      <div class="section-head">
+    <div v-if="section === 'all' || section === 'tasks'" class="panel-section tasks-section">
+      <div v-if="section === 'all'" class="section-head">
         <span class="section-title">我的作品</span>
       </div>
-      <div
-        v-for="p in projects" :key="p.id"
-        :class="['proj-item', { active: store.pid === p.id }]"
-        @click="enterWorkspace(p.id)"
-      >
-        <span class="proj-name">{{ p.title }}</span>
+      <div v-if="section === 'tasks'" class="task-grid">
+        <button class="task-new" type="button" @click="store.showNewProject = true">
+          <span class="task-new-plus"><AppIcon name="plus" /></span>
+          <strong>新建作品</strong>
+          <span>导入小说原文开始</span>
+        </button>
+        <article v-for="p in projects" :key="p.id" class="task-card" :class="{ active: store.pid === p.id }">
+          <button class="task-open" type="button" @click="enterWorkspace(p.id)">
+            <span class="task-cover" :style="projectCoverVars(p)" aria-hidden="true">
+              <span class="task-glyph">{{ (p.title || '问')[0] }}</span>
+            </span>
+            <span class="task-info">
+              <strong>{{ p.title }}</strong>
+              <span>{{ p.version_count || 0 }} 版剧本 · {{ p.run_count || 0 }} 次对话</span>
+              <small>{{ fmtProjectDate(p.last_used_at || p.created_at) }}</small>
+            </span>
+          </button>
+        </article>
       </div>
+      <template v-else>
+        <div
+          v-for="p in projects" :key="p.id"
+          :class="['proj-item', { active: store.pid === p.id }]"
+          @click="enterWorkspace(p.id)"
+        >
+          <span class="proj-name">{{ p.title }}</span>
+        </div>
+      </template>
       <div v-if="!projects.length" class="proj-empty">
         <p>还没有作品。新建一部，导入小说原文就开始。</p>
       </div>
@@ -471,6 +492,26 @@ const props = defineProps({
   /** 显示哪一段：tasks = 我的作品（作品列表）；assets = 资产库 */
   section: { type: String, default: 'all' },
 })
+
+const COVER_GRADS = [
+  ['#1c2b45', '#2a4a72'], ['#1b3534', '#245a55'], ['#312844', '#513f72'],
+  ['#3b2c22', '#6a4a2e'], ['#26324a', '#3d5a80'], ['#3a2433', '#65394e'],
+  ['#22303a', '#33566b'], ['#2d3321', '#4d5a32'],
+]
+function projectCoverVars(p) {
+  const s = String(p.title || p.id || '')
+  let h = 0
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0
+  const pair = COVER_GRADS[h % COVER_GRADS.length]
+  return { '--cv-a': pair[0], '--cv-b': pair[1] }
+}
+function fmtProjectDate(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (isNaN(d)) return ''
+  const p = (x) => String(x).padStart(2, '0')
+  return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())}`
+}
 
 const lib = reactive({
   loading: false, characters: [], locations: [], warnings: [],
@@ -915,6 +956,62 @@ watch(scope, (sc) => { if (sc === 'all') loadAllLibrary() })
 }
 .proj-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .proj-empty { padding: 10px 14px; font-size: 12px; color: var(--dim); line-height: 1.7; }
+
+/* 「我的作品」整页：封面卡网格（与首页最近作品同一套语言） */
+.tasks-section { padding: 0; }
+.task-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 16px;
+}
+.task-card, .task-new {
+  border: 1px solid var(--line); border-radius: 14px;
+  background: rgba(255, 255, 255, .028); overflow: hidden;
+  transition: border-color 150ms var(--ease), background 150ms var(--ease), transform 150ms var(--ease);
+}
+.task-card:hover, .task-new:hover:not(:disabled) {
+  border-color: var(--line-strong); background: rgba(255, 255, 255, .045); transform: translateY(-2px);
+}
+.task-card.active { border-color: var(--sel-line); }
+.task-open {
+  display: flex; flex-direction: column; align-items: stretch;
+  width: 100%; height: auto; padding: 0; background: transparent; border: 0;
+  border-radius: inherit; color: inherit; text-align: left; font: inherit; cursor: pointer;
+}
+.task-open:hover:not(:disabled), .task-open:active:not(:disabled) { background: transparent; }
+.task-cover {
+  position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; overflow: hidden;
+  background: linear-gradient(135deg, var(--cv-a, #1c2b45), var(--cv-b, #2a4a72));
+}
+.task-cover::after {
+  content: ''; position: absolute; inset: 0;
+  background-image: radial-gradient(rgba(255, 255, 255, .22) 1px, transparent 1px);
+  background-size: 8px 8px;
+  -webkit-mask-image: linear-gradient(115deg, transparent 20%, #000 100%);
+  mask-image: linear-gradient(115deg, transparent 20%, #000 100%);
+  opacity: .5;
+}
+.task-glyph {
+  position: absolute; right: 12px; bottom: -10px;
+  font-size: 78px; line-height: 1; font-weight: 700;
+  color: rgba(255, 255, 255, .16); user-select: none;
+}
+.task-info {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 12px 14px 13px; border-top: 1px solid var(--line); min-width: 0;
+}
+.task-info strong { font-size: 14px; font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-info span { font-size: 12px; color: var(--muted); }
+.task-info small { font-size: 11.5px; color: var(--dim); }
+.task-new {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  min-height: 188px; padding: 20px; cursor: pointer; color: var(--muted);
+}
+.task-new-plus {
+  width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--accent); color: #fff; margin-bottom: 4px;
+  box-shadow: 0 6px 18px rgba(64, 158, 255, .28);
+}
+.task-new strong { font-size: 14px; font-weight: 500; color: var(--ink); }
+.task-new span:last-child { font-size: 12px; color: var(--dim); }
 
 .lib-label {
   padding: 10px 14px 4px;

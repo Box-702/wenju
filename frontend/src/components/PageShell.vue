@@ -50,23 +50,26 @@ const emit = defineEmits(['close'])
    否则从首页点进资产库/技能/产出，像换了一个软件。 */
 .ps {
   position: fixed;
-  inset: 0;
+  top: 0; right: 0; bottom: 0; left: var(--sidebar-w, 232px);
   z-index: 40;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background:
+    radial-gradient(900px 520px at 84% -8%, rgba(64, 158, 255, .08), transparent 70%),
+    var(--bg);
 }
 .ps-aurora {
   position: absolute; inset: 0; z-index: 0; pointer-events: none;
   overflow: hidden;
 }
+.ps-aurora .blob { display: none; }
 .ps-head, .ps-body { position: relative; z-index: 1; }
 
 .ps-head {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 14px 20px;
+  padding: 18px clamp(20px, 3vw, 32px);
   border-bottom: 1px solid var(--line);
 }
 
@@ -74,16 +77,16 @@ const emit = defineEmits(['close'])
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 11px;
+  height: 32px;
+  padding: 0 10px;
   border-radius: var(--radius-md);
   background: transparent;
-  border: 1px solid var(--line);
+  border: none;
   color: var(--muted);
   font-size: 12.5px;
   font-family: inherit;
   cursor: pointer;
-  transition: color 130ms var(--ease), background 130ms var(--ease);
+  transition: color 140ms var(--ease), background 140ms var(--ease);
 }
 
 .ps-back:hover { color: var(--ink); background: rgba(255, 255, 255, .07); }
@@ -93,19 +96,18 @@ const emit = defineEmits(['close'])
 
 .ps-title {
   margin: 0;
-  font-size: 15px;
+  font-size: 20px;
   font-weight: 600;
-  letter-spacing: .04em;
   color: var(--ink);
 }
 
-.ps-sub { font-size: 12px; color: var(--dim); }
+.ps-sub { font-size: 12.5px; color: var(--muted); }
 
 .ps-actions { display: flex; align-items: center; gap: 8px; }
 
 .ps-body {
   flex: 1;
   overflow-y: auto;
-  padding: 22px 20px 56px;
+  padding: 24px clamp(20px, 3vw, 32px) 56px;
 }
 </style>

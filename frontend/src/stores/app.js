@@ -5,8 +5,8 @@
 // 组件只负责渲染与交互，所有数据请求/流转都收敛到本文件的导出函数。
 // =====================================================================
 
-import { reactive, ref } from 'vue'
-import { api, importProject, streamChat } from '../api'
+import { reactive, ref, watch } from 'vue'
+import { api, importProject, streamChat } from '../api.js'
 
 // ---------------------------------------------------------------------
 // 全局响应式状态
@@ -49,7 +49,8 @@ export const store = reactive({
   // 右侧 Agent 对话面板（即梦式常驻右栏）：默认开，记忆在 localStorage
   agentOpen: localStorage.getItem('sw-agent-open') !== '0',
   storyPlan: null,     // 当前作品的故事规划（理解卡 + 分集提案，D-71）
-  viewerScript: null,  // 最新版本结构化剧本（供剧本排版渲染）
+  viewerScript: null,  // 当前查看版本的结构化剧本（默认最新版，历史预览时是所选版本）
+  viewerVersionId: null, // 当前查看的版本 id（与 versions[0] 不同表示正在预览历史版本）
 
   // 杂项标记
   streaming: false,            // 是否正在流式生成
@@ -338,24 +339,31 @@ export async function loadProjectFiles() {
 // ---------------------------------------------------------------------
 /** 拉取对话的历史消息；token 过期（用户已切走）时不写入，避免旧响应覆盖新会话。 */
 export async function loadHistory(token = _navSeq) {
-  let messages = []
-  if (store.convId) {
-    try { messages = await api(`/conversations/${store.convId}/messages`) } catch { messages = [] }
-  }
-  if (!_isCurrent(token)) return
+  // 首页首轮在全局线程，建作品后才有会话 ID。历史和队列必须指向同一线程。
+  const path = queuePath()
+  let messages
+  try { messages = await api(`/chat/history${path}`) } catch { return false }
+  if (!_isCurrent(token) || path !== queuePath()) return false
   store.messages = messages.map((m) => ({
-    role: m.role, content: m.content,
+    role: m.role, content: m.content, created_at: m.created_at,
     events: m.events || [], payloads: m.payloads || [], images: m.images || [], streaming: false,
   }))
+  pruneDetachedTypewriters()
+  return true
 }
 
 let _queueTimer = null
+let _queueWatching = false
+let _fastTimer = null
 let _watchedTurn = null
 let _eventOffset = 0
 let _lastQueueThread = ''
 let _lastQueueRevision = -1
 let _queuePolling = false
+let _refreshPending = false
 let _queueOwnedStreaming = false
+// 紧跟服务端 token 事件的高频轮询间隔（空闲状态仍 700ms 一次）
+const ACTIVE_POLL_MS = 60
 
 function queuePath() {
   const q = new URLSearchParams()
@@ -364,32 +372,92 @@ function queuePath() {
   return `?${q}`
 }
 
+// 切换会话后，新状态返回之前不能用旧会话的停止、引导和撤回按钮。
+watch(queuePath, () => {
+  store.chatQueue = { active: null, waiting: [], capacity: 5 }
+  _lastQueueThread = ''
+}, { flush: 'sync' })
+
+function queueChanged() {
+  if (_queuePolling) _refreshPending = true
+  else return refreshChatQueue()
+}
+
 export function watchChatQueue() {
   if (_queueTimer) return
+  _queueWatching = true
   refreshChatQueue()
   _queueTimer = setInterval(refreshChatQueue, 700)
+}
+
+/** 当前有轮次在流式输出时追加高频轮询，尽快把 token 增量搬进消息里（打字机观感）。 */
+function scheduleFastEvents() {
+  if (!_queueWatching || _fastTimer) return
+  _fastTimer = setTimeout(() => {
+    _fastTimer = null
+    if (_queueWatching && store.chatQueue?.active) void refreshChatQueue()
+  }, ACTIVE_POLL_MS)
 }
 
 export async function refreshChatQueue() {
   if (_queuePolling) return
   _queuePolling = true
-  const thread = store.convId || store.pid || 'global'
+  const thread = queuePath()
+  const token = _navSeq
+  const current = () => _isCurrent(token) && thread === queuePath()
   try {
-    const data = await api(`/chat/turns${queuePath()}`)
-    if (thread !== (store.convId || store.pid || 'global')) return
+    const data = await api(`/chat/turns${thread}`)
+    if (!current()) return
     store.chatQueue = data
     const active = data.active
-    if (_lastQueueThread !== thread || _watchedTurn !== active?.id || _lastQueueRevision !== data.revision) {
+    const activeId = active?.id ?? null
+    // 等待列表变化也会增加 revision。当前轮没换时，保留已收到的文字、步骤和事件位置。
+    const needHistory = _lastQueueThread !== thread || _watchedTurn !== activeId ||
+      (!active && _lastQueueRevision !== data.revision) ||
+      (active && !store.messages.some(m => m.queueTurnId === activeId))
+    if (needHistory) {
+      // 两次轮询之间可能已结束：先补收尾部事件（token/done），再决定读历史。
+      if (_lastQueueThread === thread && _watchedTurn && _watchedTurn !== activeId) {
+        const tail = await api(`/chat/turns/${encodeURIComponent(_watchedTurn)}${thread}&after=${_eventOffset}`).catch(() => null)
+        if (!current()) return
+        if (tail) {
+          _eventOffset = tail.next
+          const oldReply = store.messages.find(m => m.queueTurnId === _watchedTurn)
+          if (oldReply) {
+            for (const ev of tail.events || []) handleStreamEvent(ev, oldReply)
+            // 服务端已结束但没收到 done（异常路径）：按已到达正文收尾，别让逐字卡住。
+            if (_typingReplies.has(oldReply) && !oldReply._typeDone) oldReply._typeDone = {}
+          } else {
+            const done = (tail.events || []).find(ev => ev.event === 'done')
+            if (done?.data.project_id && done.data.project_id !== store.pid) {
+              await afterAgentDone(done.data)
+              if (!current()) return
+            }
+          }
+        }
+      }
+      // 上一轮正在前端逐字展示：先不用整段历史把它盖掉，逐字收完会自己触发刷新。
+      if (!active && hasVisibleTypewriter()) return
+      // 历史读取失败时保留屏幕上的内容和旧版本号，下一次轮询重试。
+      if (!await loadHistory(token) || !current()) return
       _lastQueueThread = thread
       _lastQueueRevision = data.revision
-      _watchedTurn = active?.id || null
+      _watchedTurn = activeId
       _eventOffset = 0
-      await loadHistory()
-      if (active) store.messages.push(reactive({ role: 'assistant', content: '', events: [], payloads: [], streaming: true, queueTurnId: active.id }))
+      if (active) {
+        // 后台已开始准备上下文时，用户消息可能还没写入历史。
+        const last = store.messages.at(-1)
+        if (active.message && (last?.role !== 'user' || last.content !== active.message)) {
+          store.messages.push({ role: 'user', content: active.message, events: [], payloads: [] })
+        }
+        store.messages.push({ role: 'assistant', content: '', events: [], payloads: [], streaming: true, queueTurnId: active.id })
+        store.statusPhase = '正在思考'
+        store.streamingStage = ''
+      }
     }
     if (active) {
-      const result = await api(`/chat/turns/${encodeURIComponent(active.id)}${queuePath()}&after=${_eventOffset}`)
-      if (thread !== (store.convId || store.pid || 'global')) return
+      const result = await api(`/chat/turns/${encodeURIComponent(active.id)}${thread}&after=${_eventOffset}`)
+      if (!current()) return
       _eventOffset = result.next
       const reply = store.messages.find(m => m.queueTurnId === active.id)
       if (reply) for (const ev of result.events) handleStreamEvent(ev, reply)
@@ -398,15 +466,36 @@ export async function refreshChatQueue() {
       _queueOwnedStreaming = true
       store.streaming = true
       store.statusActive = true
-      if (!store.statusPhase) store.statusPhase = '正在思考'
+      if (active.stopping) store.statusPhase = '正在停止当前回复'
+      else if (!store.statusPhase) store.statusPhase = '正在思考'
+      scheduleFastEvents()
     } else if (_queueOwnedStreaming) {
       _queueOwnedStreaming = false
       store.streaming = false
       store.statusActive = false
       store.statusPhase = ''
+      store.streamingStage = ''
     }
   } catch { /* 断线期间保留已知状态；重连后从服务端恢复 */ }
-  finally { _queuePolling = false }
+  finally {
+    _queuePolling = false
+    if (_refreshPending) {
+      _refreshPending = false
+      void refreshChatQueue()
+    }
+  }
+}
+
+export async function guideQueuedMessage(id) {
+  const active = store.chatQueue.active
+  if (!active || active.stopping) return
+  try {
+    await api(`/chat/turns/${encodeURIComponent(id)}/guide${queuePath()}&active_id=${encodeURIComponent(active.id)}`, 'POST')
+  } catch (e) {
+    notify(`引导失败：${e.message}`, 'error')
+  } finally {
+    await queueChanged()
+  }
 }
 
 export async function withdrawQueuedMessage(id) {
@@ -415,7 +504,7 @@ export async function withdrawQueuedMessage(id) {
   } catch (e) {
     notify(`撤回失败：${e.message}`, 'error')
   } finally {
-    await refreshChatQueue()
+    await queueChanged()
   }
 }
 
@@ -426,7 +515,7 @@ export async function stopActiveChatTurn() {
     await api(`/chat/turns/${encodeURIComponent(id)}/stop${queuePath()}`, 'POST')
     notify('停止请求已发出，当前操作结束后停止', 'ok')
   } catch (e) { notify(`停止失败：${e.message}`, 'error') }
-  finally { await refreshChatQueue() }
+  finally { await queueChanged() }
 }
 
 // ---------------------------------------------------------------------
@@ -434,7 +523,7 @@ export async function stopActiveChatTurn() {
 // ---------------------------------------------------------------------
 /** 加载最新版本全文 + 结构化剧本；token 过期时不写入。 */
 export async function loadViewer(token = _navSeq) {
-  if (!store.pid) { store.viewerScript = null; return }
+  if (!store.pid) { store.viewerScript = null; store.viewerVersionId = null; return }
   try {
     const versions = await api(`/projects/${store.pid}/versions`)
     if (!_isCurrent(token)) return
@@ -444,14 +533,35 @@ export async function loadViewer(token = _navSeq) {
         const full = await api(`/versions/${versions[0].id}`)
         if (!_isCurrent(token)) return
         store.viewerScript = full.script || null
-      } catch { store.viewerScript = null }
+        store.viewerVersionId = versions[0].id
+      } catch { store.viewerScript = null; store.viewerVersionId = null }
     } else {
       store.viewerScript = null
+      store.viewerVersionId = null
     }
   } catch (e) {
     if (!_isCurrent(token)) return
     store.viewerScript = null
+    store.viewerVersionId = null
     notify('剧本内容加载失败：' + e.message)
+  }
+}
+
+/** 切到某个历史版本查看（只读预览，不改变作品当前生效版本）。 */
+export async function selectScriptVersion(versionId) {
+  if (!store.pid || !versionId) return false
+  if (store.viewerVersionId === versionId) return true
+  const pid = store.pid
+  const seq = _navSeq
+  try {
+    const full = await api(`/versions/${versionId}`)
+    if (store.pid !== pid || _navSeq !== seq) return false
+    store.viewerScript = full.script || null
+    store.viewerVersionId = versionId
+    return true
+  } catch (e) {
+    notify('版本内容加载失败：' + e.message)
+    return false
   }
 }
 
@@ -807,24 +917,35 @@ let _statusTimer = null
 export async function sendMessage(text, imageIds = [], refs = [], guide = false, requestId = crypto.randomUUID()) {
   const skill = store.pendingSkill
   if (!text && !imageIds.length && !skill) return false
+  const active = store.chatQueue.active
+  if (guide && (!active || active.stopping)) return false
+  const thread = queuePath()
   // 技能引用进正文：标记用英文名（模型 load_skill 的参数），界面上渲染成
   // 带图标高亮的 chip（中文名）。标记随消息落库，回放时一样能认出来。
   const body = skill
     ? `【技能：${skill.name}】${text ? ' ' + text : ''}`.trim()
     : text
+  const payload = {
+    request_id: requestId, guide, project_id: store.pid, conversation_id: store.convId,
+    active_id: guide ? active.id : undefined,
+    message: body, images: imageIds,
+    refs: (refs || []).map((r) => ({ kind: r.kind || '', id: r.id || '', name: r.name || '' })),
+  }
   try {
-    await api('/chat/turns', 'POST', {
-      request_id: requestId, guide, project_id: store.pid, conversation_id: store.convId,
-      message: body, images: imageIds,
-      refs: (refs || []).map((r) => ({ kind: r.kind || '', id: r.id || '', name: r.name || '' })),
-    })
-    store.pendingSkill = null
-    await refreshChatQueue()
+    try {
+      await api('/chat/turns', 'POST', payload)
+    } catch (e) {
+      if (guide || !String(e.message).includes('等待消息已满') || !active || active.stopping) throw e
+      if (thread !== queuePath() || !window.confirm('等待消息已满。停止当前回复，优先处理这条消息？')) return false
+      await api('/chat/turns', 'POST', { ...payload, guide: true, active_id: active.id })
+    }
+    if (store.pendingSkill === skill) store.pendingSkill = null
     return true
   } catch (e) {
-    if (String(e.message).includes('等待消息已满')) return 'full'
     notify(`发送失败：${e.message}`, 'error')
     return false
+  } finally {
+    void queueChanged()
   }
 }
 
@@ -883,6 +1004,96 @@ export async function tryCreateDemoProjectFromHome(text) {
   return true
 }
 
+// ---------------------------------------------------------------------
+// 打字机：服务端 token 到达很快（实测几十到几百字/秒），一次性写进气泡
+// 看起来像整段蹦出。这里按约 50 字/秒的固定节奏逐字揭示，积压过多时
+// 每拍多吐 1~4 个字，既保留逐字观感又不至于落后正文太久。
+// ---------------------------------------------------------------------
+const TYPE_TICK_MS = 20
+const TYPE_BACKLOG_STEP = 120
+const TYPE_MAX_CHARS_PER_TICK = 4
+const _typingReplies = new Set()
+let _typingTimer = null
+
+function startTypewriter(reply) {
+  if (!reply || typeof reply !== 'object') return
+  _typingReplies.add(reply)
+  if (_typingTimer) return
+  _typingTimer = setInterval(typeTick, TYPE_TICK_MS)
+  // Node 测试环境里不让定时器把进程吊住；浏览器没有 unref。
+  if (typeof _typingTimer === 'object' && typeof _typingTimer.unref === 'function') {
+    _typingTimer.unref()
+  }
+}
+
+function stopTypewriterIfIdle() {
+  if (_typingReplies.size || !_typingTimer) return
+  clearInterval(_typingTimer)
+  _typingTimer = null
+}
+
+function cancelTypewriter(reply) {
+  _typingReplies.delete(reply)
+  stopTypewriterIfIdle()
+}
+
+function pruneDetachedTypewriters() {
+  for (const reply of [..._typingReplies]) {
+    if (!store.messages.includes(reply)) cancelTypewriter(reply)
+  }
+}
+
+function hasVisibleTypewriter() {
+  for (const reply of _typingReplies) {
+    if (store.messages.includes(reply)) return true
+  }
+  return false
+}
+
+function finalizeTypedReply(reply) {
+  const done = reply._typeDone || null
+  reply.content = reply._typeRaw ?? reply.content ?? ''
+  if (done) {
+    reply.created_at = new Date().toISOString()
+    reply.payloads = done.payloads || reply.payloads || []
+    if (done.turn_meta) reply.events.unshift({ type: 'meta', ...done.turn_meta })
+  }
+  reply.streaming = false
+  delete reply._typeRaw
+  delete reply._typeDone
+  cancelTypewriter(reply)
+  // 逐字收完后再让历史回填接手，避免整段结算把逐字过程一刀切断。
+  if (store.messages.includes(reply)) void refreshChatQueue()
+}
+
+function typeTick() {
+  for (const reply of [..._typingReplies]) {
+    const raw = reply._typeRaw ?? reply.content ?? ''
+    const shown = reply.content || ''
+    if (shown.length < raw.length) {
+      const backlog = raw.length - shown.length
+      const take = Math.min(
+        backlog,
+        Math.min(TYPE_MAX_CHARS_PER_TICK, 1 + Math.floor(backlog / TYPE_BACKLOG_STEP)),
+      )
+      reply.content = shown + raw.slice(shown.length, shown.length + take)
+    }
+    if (reply._typeDone && (reply.content || '').length >= raw.length) {
+      finalizeTypedReply(reply)
+    } else if (!reply._typeDone && !reply.streaming) {
+      cancelTypewriter(reply)
+    }
+  }
+  stopTypewriterIfIdle()
+}
+
+function feedTypewriter(reply, delta) {
+  if (typeof delta !== 'string' || !delta) return
+  if (reply._typeRaw == null) reply._typeRaw = reply.content || ''
+  reply._typeRaw += delta
+  startTypewriter(reply)
+}
+
 /** 处理单帧 SSE 事件，更新回复消息对象。 */
 function handleStreamEvent(ev, reply) {
   if (ev.event === 'tool_call' || ev.event === 'tool_result') {
@@ -896,24 +1107,24 @@ function handleStreamEvent(ev, reply) {
       store.statusPhase = `正在${store.streamingStage}`
     }
   } else if (ev.event === 'token') {
-    reply.content += ev.data.delta
+    feedTypewriter(reply, ev.data.delta)
     if (!store.statusPhase || store.statusPhase === '正在思考') store.statusPhase = '正在写回复'
   } else if (ev.event === 'thinking') {
     // 推理模型的思考增量：实时展示，流结束后折叠；不进正文。
     reply.thinking = (reply.thinking || '') + ev.data.delta
     if (!store.statusPhase) store.statusPhase = '正在思考'
   } else if (ev.event === 'done') {
-    reply.created_at = new Date().toISOString()
-    reply.content = ev.data.reply || reply.content
-    reply.payloads = ev.data.payloads || []
-    // 消息头（模型 · 耗时）：服务端随 done 一起给，补进事件流的首位，
-    // 与历史回放的消息保持一致。
-    if (ev.data.turn_meta) {
-      reply.events.unshift({ type: 'meta', ...ev.data.turn_meta })
-    }
+    // 最终正文以 done 为准（可能含服务端追加的更正说明）；先交给打字机收尾，
+    // 等最后一个字揭示完再提交 payloads / 消息头 / streaming 状态。
+    if (reply._typeRaw == null) reply._typeRaw = reply.content || ''
+    if (typeof ev.data.reply === 'string' && ev.data.reply) reply._typeRaw = ev.data.reply
+    reply._typeDone = ev.data
+    startTypewriter(reply)
     afterAgentDone(ev.data)
   } else if (ev.event === 'error') {
+    cancelTypewriter(reply)
     reply.content = `出错：${ev.data.message}`
+    reply.streaming = false
   }
 }
 
@@ -1031,13 +1242,15 @@ export async function resolveApproval(approvalId, action) {
 
 // ---------------------------------------------------------------------
 /** 分叉确认卡（D-76）：用户点选 + 确认 → /chat 确定性路径落账（不进 LLM）。
- *  选择写进项目记忆，下一轮 Agent 读历史自然带上；卡片就地终结（status 回填）。 */
+ *  选择写进项目记忆；后端确认成功后会把「按选择继续」的下一轮自动排进队列，
+ *  这里随即刷新队列接上流式回复；卡片只在服务端确认成功后就地终结（status 回填）。 */
 export async function resolveOptions(choiceId, choices, note = '') {
-  if (store.streaming || !choiceId) return
+  if (store.streaming || !choiceId) return null
   const reply = reactive({ role: 'assistant', content: '', events: [], payloads: [], streaming: true })
   store.messages.push({ role: 'user', content: '在确认卡上拍板', events: [], payloads: [], streaming: false })
   store.messages.push(reply)
   store.streaming = true
+  let result = null
   try {
     const r = await api('/chat', 'POST', {
       project_id: store.pid, conversation_id: store.convId, message: '',
@@ -1046,13 +1259,17 @@ export async function resolveOptions(choiceId, choices, note = '') {
     reply.content = r.reply
     reply.events = r.events || []
     reply.payloads = r.payloads || []
+    result = r
     await loadViewer()
     return r
   } catch (e) {
     reply.content = '操作失败：' + e.message
+    result = null
+    return null
   } finally {
     reply.streaming = false
     store.streaming = false
+    if (result?.choice_confirmed) void queueChanged()
   }
 }
 

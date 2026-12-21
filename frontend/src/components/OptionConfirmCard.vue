@@ -49,9 +49,12 @@ async function confirm() {
       question: q.question,
       option_ids: [...(picked.get(qi) || [])],
     }))
-    await resolveOptions(props.payload.choice_id, choices, note.value.trim())
-    props.payload.status = 'confirmed'
-    props.payload.resolved = choices
+    const r = await resolveOptions(props.payload.choice_id, choices, note.value.trim())
+    // 只有服务端确认成功才终结卡片；补选/过期/重复提交保持原状，避免假「已确认」。
+    if (r?.choice_confirmed) {
+      props.payload.status = 'confirmed'
+      props.payload.resolved = choices
+    }
   } finally {
     busy.value = false
   }

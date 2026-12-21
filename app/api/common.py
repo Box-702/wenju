@@ -200,6 +200,58 @@ def project_overview(project: Any) -> dict[str, Any]:
     }
 
 
+_STYLE_LABELS = {
+    "mixed": "白话为主，保留古味",
+    "vernacular": "现代白话",
+    "classical": "保留文言",
+}
+
+_INTERNAL_NOTE_RE = re.compile(
+    r"(生成模式|故事提案|台词语言|台词：|审计|audit|targeted|episodes|events|"
+    r"import_storyboard|dialogue_style=|模式=|ver_[0-9a-f]{6,})",
+    re.I,
+)
+
+
+def human_version_note(version: Any) -> str:
+    """把内部版本备注转成给用户看的一句话（不暴露生成模式/字段名/审计串）。"""
+    notes = str(getattr(version, "notes", "") or "").strip()
+    source = str(getattr(version, "source_type", "") or "")
+    label = str(getattr(version, "label", "") or "")
+    if source == "generation":
+        plan = (
+            any(k in notes for k in ("分集提案", "故事提案"))
+            or "生成模式：plan" in notes or "按提案扩写" in label
+        )
+        base = "按已确认的分集提案扩写" if plan else "按原文生成初稿"
+        style = next((zh for key, zh in _STYLE_LABELS.items() if key in notes), "")
+        return base + (f"；台词：{style}" if style else "")
+    if source in ("manual_edit", "manual"):
+        if "拖拽排序" in notes:
+            m = re.search(r"（(\d+)\s*场）", notes)
+            return f"调整了 {m.group(1)} 场的顺序" if m else "调整了场景顺序"
+        if "手动编辑" in notes:
+            m = re.search(r"（(\d+)\s*项改动）", notes)
+            return f"手动修改了 {m.group(1)} 处" if m else "手动修改了剧本"
+        return "手动修改了剧本"
+    if source == "import":
+        return "导入的成品分镜"
+    if source in ("agent", "agent_adaptation"):
+        body = notes[len("用户需求："):].strip() if notes.startswith("用户需求：") else ""
+        if body:
+            m = re.search(r"（应用\s*(\d+)\s*项[^）]*）$", body)
+            n = m.group(1) if m else ""
+            if m:
+                body = body[:m.start()].strip()
+            return f"按你的要求「{body}」修改" + (f"（{n} 处）" if n else "")
+        if notes and not _INTERNAL_NOTE_RE.search(notes):
+            return notes[:80]
+        return "根据你的意见改编"
+    if notes and not _INTERNAL_NOTE_RE.search(notes):
+        return notes[:80]
+    return ""
+
+
 def version_dict(version: Any, *, with_content: bool = False) -> dict[str, Any]:
     data = {
         "id": version.id,
@@ -207,7 +259,9 @@ def version_dict(version: Any, *, with_content: bool = False) -> dict[str, Any]:
         "parent_version_id": version.parent_version_id,
         "source_type": version.source_type,
         "label": version.label,
+        # notes 保留原始内容给调试/兼容；前端展示只用 display_note（禁工程黑话）
         "notes": version.notes,
+        "display_note": human_version_note(version),
         "milestone": getattr(version, "milestone", None),
         "created_at": version.created_at.isoformat(),
     }

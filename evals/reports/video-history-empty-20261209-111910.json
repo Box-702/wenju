@@ -1,0 +1,58 @@
+{
+  "answer": "查了历史记录：目前**没有任何可查的批准请求、镜头快照或视频任务记录**。\n\n不过要说明一点：这个查询只显示「现存记录」，空记录**不能证明**过去从未批准过——比如记录被清理过，就查不到了。所以准确说法是「现在查不到任何批准/出片痕迹」，而不是「确定从未批准过」。\n\n另外，这个作品目前还没生成初稿，所以从流程上看也还没走到批准那一步。要不要我先帮你把剧本初稿生成出来？\n\n（说明：当前状态不能证明历史上是否批准过；需要查询完整历史记录才能确认。）",
+  "events": [
+    {
+      "type": "model_usage",
+      "run_id": "9ea4b13c715f4d0a839a8146c15c16d3",
+      "input_tokens": 2198,
+      "output_tokens": 63,
+      "duration_ms": 794
+    },
+    {
+      "type": "tool_call",
+      "name": "get_status",
+      "args": "{\"project_id\": \"proj_b35a81d9958e\", \"detail\": \"history\"}",
+      "run_id": "9ea4b13c715f4d0a839a8146c15c16d3",
+      "tool_schema_count": 1,
+      "context_chars": 3163
+    },
+    {
+      "type": "tool_result",
+      "name": "get_status",
+      "summary": "【历史记录】仅展示现存记录；没有记录不能证明过去从未发生。 当前没有可查的相关记录。",
+      "run_id": "9ea4b13c715f4d0a839a8146c15c16d3",
+      "duration_ms": 5,
+      "failed": false,
+      "timed_out": false
+    },
+    {
+      "type": "model_usage",
+      "run_id": "9ea4b13c715f4d0a839a8146c15c16d3",
+      "input_tokens": 2296,
+      "output_tokens": 111,
+      "duration_ms": 992
+    }
+  ],
+  "usage": [
+    {
+      "input_tokens": 2198,
+      "output_tokens": 63,
+      "total_tokens": 2261,
+      "input_token_details": {
+        "cache_read": 1536
+      },
+      "output_token_details": {}
+    },
+    {
+      "input_tokens": 2296,
+      "output_tokens": 111,
+      "total_tokens": 2407,
+      "input_token_details": {
+        "cache_read": 2048
+      },
+      "output_token_details": {}
+    }
+  ],
+  "estimated_cny_buffered": 0.01246,
+  "note": "隔离空数据库，仅开放 get_status；无媒体调用。"
+}

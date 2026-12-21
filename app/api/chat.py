@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+import logging
+import uuid
 from typing import Any
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
@@ -19,11 +21,85 @@ from . import common, deps
 from .schemas import ChatRequest, ConversationCreate, ConversationRename
 
 router = APIRouter()
+log = logging.getLogger(__name__)
+
+# 确认卡拍板只走确定性回执（D-76）；真正的工作由下一轮 Agent 根据回执继续。
+_CHOICE_CONTINUE_MESSAGE = "请按确认卡的选择继续推进下一步。"
+
+
+def _continue_after_choice(*, thread: str, project_id: str | None) -> None:
+    """确认卡成功拍板后自动排下一轮，避免只留下「下一步按这个选择推进」的空回执。"""
+    from ..chat.turn_queue import Turn
+    turn = Turn(
+        id=uuid.uuid4().hex,
+        thread=thread,
+        project_id=project_id,
+        conversation_id=None if thread == chat_svc.GLOBAL_THREAD else thread,
+        message=_CHOICE_CONTINUE_MESSAGE,
+        images=[],
+        refs=[],
+    )
+    try:
+        deps.chat_turn_queue().submit(turn)
+    except Exception as exc:  # noqa: BLE001  排队满时不能让已落账的确认回执变成 500
+        log.warning("确认卡拍板后的自动续跑入队失败：%s", exc)
 
 
 class QueuedChatRequest(ChatRequest):
     request_id: str = Field(min_length=8, max_length=100)
     guide: bool = False
+    active_id: str | None = Field(default=None, min_length=1, max_length=100)
+
+
+class SummaryEvidenceRequest(BaseModel):
+    summary_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    claim: str = Field(min_length=1, max_length=1000)
+    message_id: str = Field(min_length=1, max_length=100)
+    quote: str = Field(min_length=4, max_length=4000)
+
+
+class EvidenceReference(BaseModel):
+    message_id: str = Field(min_length=1, max_length=100)
+    quote: str = Field(min_length=4, max_length=4000)
+
+
+class EvidenceReviewRequest(BaseModel):
+    summary_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    claim: str = Field(min_length=1, max_length=1000)
+    evidence: list[EvidenceReference] = Field(min_length=1, max_length=3)
+
+
+@router.get("/conversations/{conversation_id}/summary-evidence")
+def summary_evidence_candidates(conversation_id: str) -> dict[str, Any]:
+    import hashlib
+    conv = deps.store().get_conversation(conversation_id)
+    if conv is None:
+        raise HTTPException(404, "对话不存在")
+    state = conv.summary or {}
+    summary = str(state.get("summary") or "")
+    ids = state.get("source_message_ids")
+    return {"summary": summary, "summary_sha256": hashlib.sha256(summary.encode("utf-8")).hexdigest(),
+            "source_message_ids": ids if isinstance(ids, list) else [],
+            "sources_complete": state.get("sources_complete") is True and isinstance(ids, list),
+            "semantic_support": "not_verified"}
+
+
+@router.post("/conversations/{conversation_id}/summary-evidence")
+def check_summary_evidence(conversation_id: str, payload: SummaryEvidenceRequest) -> dict[str, Any]:
+    """只核对当前摘要条目及候选原文的字面位置，不判定语义支持。"""
+    from ..memory import check_summary_evidence as check
+    result = check(deps.store(), conversation_id, **payload.model_dump())
+    if result["status"] == "conversation_not_found":
+        raise HTTPException(404, "对话不存在")
+    return result
+
+
+@router.post("/conversations/{conversation_id}/summary-evidence/review")
+def review_summary_evidence(conversation_id: str, payload: EvidenceReviewRequest) -> dict[str, Any]:
+    from ..memory import review_summary_evidence as review
+    if deps.store().get_conversation(conversation_id) is None:
+        raise HTTPException(404, "对话不存在")
+    return review(deps.store(), deps.llm(), conversation_id, **payload.model_dump())
 
 
 @router.post("/chat/turns")
@@ -40,7 +116,7 @@ def submit_chat_turn(payload: QueuedChatRequest) -> dict[str, Any]:
             conversation_id=None if thread == chat_svc.GLOBAL_THREAD else thread,
             message=payload.message, images=payload.images,
             refs=[r.model_dump() for r in payload.refs], guide=payload.guide,
-        ))
+        ), active_id=payload.active_id)
     except QueueFull as exc:
         raise HTTPException(409, str(exc)) from None
     except ValueError as exc:
@@ -70,6 +146,16 @@ def withdraw_chat_turn(turn_id: str, project_id: str | None = None,
     if not deps.chat_turn_queue().cancel(thread, turn_id):
         raise HTTPException(409, "这条消息已经开始或不存在")
     return {"id": turn_id, "state": "cancelled"}
+
+
+@router.post("/chat/turns/{turn_id}/guide")
+def guide_chat_turn(turn_id: str, active_id: str, project_id: str | None = None,
+                    conversation_id: str | None = None) -> dict[str, Any]:
+    thread = _resolve_conversation(project_id, conversation_id) or chat_svc.GLOBAL_THREAD
+    try:
+        return deps.chat_turn_queue().promote(thread, turn_id, active_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
 
 
 @router.post("/chat/turns/{turn_id}/stop")
@@ -254,7 +340,7 @@ def chat(payload: ChatRequest) -> dict[str, Any]:
     conversation_id = _resolve_conversation(payload.project_id, payload.conversation_id)
     held = _acquire_turn_thread(payload, conversation_id)
     try:
-        return chat_svc.chat_once(
+        result = chat_svc.chat_once(
             deps.store(), deps.llm(), deps.settings(),
             conversation_id=conversation_id,
             project_id=payload.project_id,
@@ -264,6 +350,13 @@ def chat(payload: ChatRequest) -> dict[str, Any]:
             refs=[r.model_dump() for r in (payload.refs or [])],
             runner=deps.subagent_runner(),
         )
+        if result.get("choice_confirmed"):
+            thread = str(result.get("thread_id") or conversation_id or chat_svc.GLOBAL_THREAD)
+            _continue_after_choice(
+                thread=thread,
+                project_id=result.get("project_id") or payload.project_id,
+            )
+        return result
     finally:
         if held:
             chat_svc.release_thread(held)

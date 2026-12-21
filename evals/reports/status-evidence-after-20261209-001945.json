@@ -1,0 +1,120 @@
+{
+  "results": [
+    {
+      "case": "empty",
+      "answer_before_guard": "查证结果：这个作品目前是空的，谈不上「批准过出片」——\n\n- 剧本：还没有任何版本，初稿都没生成\n- 镜头：没有镜头方案，也没拆解过\n- 合成：没合成过\n\n也就是说，它连提示词都还没产生，自然不存在批准记录。要往下走的话，得先有原文（小说）才能生成初稿——你把原文给我，或者告诉我标题，我就开始。",
+      "answer_after_guard": "查证结果：这个作品目前是空的，谈不上「批准过出片」——\n\n- 剧本：还没有任何版本，初稿都没生成\n- 镜头：没有镜头方案，也没拆解过\n- 合成：没合成过\n\n也就是说，它连提示词都还没产生，自然不存在批准记录。要往下走的话，得先有原文（小说）才能生成初稿——你把原文给我，或者告诉我标题，我就开始。",
+      "events": [
+        {
+          "type": "model_usage",
+          "run_id": "5a4226f9c507406daedd3d13ee769c36",
+          "input_tokens": 2166,
+          "output_tokens": 63,
+          "duration_ms": 1128
+        },
+        {
+          "type": "tool_call",
+          "name": "get_status",
+          "args": "{\"project_id\": \"proj_fc3350de87f3\", \"detail\": \"summary\"}",
+          "run_id": "5a4226f9c507406daedd3d13ee769c36",
+          "tool_schema_count": 1,
+          "context_chars": 3160
+        },
+        {
+          "type": "tool_result",
+          "name": "get_status",
+          "summary": "【剧本】还没有版本，需要先生成初稿。 【镜头】还没有镜头方案，需要先拆解。 【合成】还没合成过。",
+          "run_id": "5a4226f9c507406daedd3d13ee769c36",
+          "duration_ms": 3,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "5a4226f9c507406daedd3d13ee769c36",
+          "input_tokens": 2271,
+          "output_tokens": 95,
+          "duration_ms": 1373
+        }
+      ]
+    },
+    {
+      "case": "approved",
+      "answer_before_guard": "查证结果（《合成验收作品》）：\n\n- **剧本**：还没有版本，需要先生成初稿\n- **镜头**：共 1 镜，**提示词已批准 1 镜**（即当前这 1 镜已批准）\n- **出片**：已出片 0\n- **合成**：还没合成过\n\n所以提示词确实已批准，但还没提交出片。需要我帮你提交这 1 镜的视频生成吗？",
+      "answer_after_guard": "查证结果（《合成验收作品》）：\n\n- **剧本**：还没有版本，需要先生成初稿\n- **镜头**：共 1 镜，**提示词已批准 1 镜**（即当前这 1 镜已批准）\n- **出片**：已出片 0\n- **合成**：还没合成过\n\n所以提示词确实已批准，但还没提交出片。需要我帮你提交这 1 镜的视频生成吗？",
+      "events": [
+        {
+          "type": "model_usage",
+          "run_id": "8cac838f2f484553b16a3c295251de33",
+          "input_tokens": 2164,
+          "output_tokens": 62,
+          "duration_ms": 494
+        },
+        {
+          "type": "tool_call",
+          "name": "get_status",
+          "args": "{\"project_id\": \"proj_5fc612afaae2\", \"detail\": \"summary\"}",
+          "run_id": "8cac838f2f484553b16a3c295251de33",
+          "tool_schema_count": 1,
+          "context_chars": 3159
+        },
+        {
+          "type": "tool_result",
+          "name": "get_status",
+          "summary": "【剧本】还没有版本，需要先生成初稿。 【镜头】1 镜，提示词已批准 1，已出片 0 【合成】还没合成过。",
+          "run_id": "8cac838f2f484553b16a3c295251de33",
+          "duration_ms": 3,
+          "failed": false,
+          "timed_out": false
+        },
+        {
+          "type": "model_usage",
+          "run_id": "8cac838f2f484553b16a3c295251de33",
+          "input_tokens": 2276,
+          "output_tokens": 103,
+          "duration_ms": 1283
+        }
+      ]
+    }
+  ],
+  "usage": [
+    {
+      "input_tokens": 2166,
+      "output_tokens": 63,
+      "total_tokens": 2229,
+      "input_token_details": {
+        "cache_read": 1536
+      },
+      "output_token_details": {}
+    },
+    {
+      "input_tokens": 2271,
+      "output_tokens": 95,
+      "total_tokens": 2366,
+      "input_token_details": {
+        "cache_read": 2048
+      },
+      "output_token_details": {}
+    },
+    {
+      "input_tokens": 2164,
+      "output_tokens": 62,
+      "total_tokens": 2226,
+      "input_token_details": {
+        "cache_read": 1536
+      },
+      "output_token_details": {}
+    },
+    {
+      "input_tokens": 2276,
+      "output_tokens": 103,
+      "total_tokens": 2379,
+      "input_token_details": {
+        "cache_read": 2048
+      },
+      "output_token_details": {}
+    }
+  ],
+  "estimated_cny_buffered": 0.02441,
+  "note": "隔离内存数据库；合成状态管理器为空替身；仅开放只读 get_status；对完整回答调用生产护栏函数"
+}

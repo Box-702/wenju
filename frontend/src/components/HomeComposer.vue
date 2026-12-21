@@ -128,11 +128,7 @@ async function send(guide = false) {
   if (draftSubmission?.fingerprint !== fingerprint) draftSubmission = { fingerprint, id: crypto.randomUUID() }
   sending.value = true
   try {
-    let result = await sendMessage(t, imageIds, used, guide, draftSubmission.id)
-    if (result === 'full' && !guide) {
-      if (!window.confirm('等待消息已满。中断当前回复，将这条消息作为「引导」立即发送？')) return
-      result = await sendMessage(t, imageIds, used, true, draftSubmission.id)
-    }
+    const result = await sendMessage(t, imageIds, used, guide, draftSubmission.id)
     if (result !== true) return
     draftSubmission = null
     attachedImages.value.forEach((i) => URL.revokeObjectURL(i.preview))
@@ -142,6 +138,7 @@ async function send(guide = false) {
   } finally { sending.value = false }
   // 发送即进对话视图：首页不渲染消息流，不切过去用户会看到「输入了毫无反应」。
   // 对话优先——首页输入框是「开一部新作品的起点」，不是独立模式。
+  store.agentOpen = true
   store.mode = 'workspace'
 }
 
@@ -180,9 +177,11 @@ defineExpose({ setDraft })
   <ComposerCard
     ref="card"
     v-model:text="text"
+    placeholder="描述你想创作的内容，或直接粘贴小说原文…"
     :can-send="canSend"
     :busy="false"
     @send="send(false)"
+    @guide="send(true)"
     @open-settings="store.showSettings = true"
     @open-skills="emit('open-skills')"
     :assets="store.assetIndex"
@@ -234,17 +233,14 @@ defineExpose({ setDraft })
       </div>
     </template>
   </ComposerCard>
-  <button v-if="store.chatQueue.active" type="button" :disabled="!canSend"
-    class="home-guide" @click="send(true)">引导当前回复</button>
 </template>
 
 <style scoped>
-.home-guide { display: block; margin: 8px auto 0; padding: 5px 12px; cursor: pointer; }
 .hc-strip {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
-  margin-top: 10px;
+  margin: 0 0 8px;
 }
 
 .hc-thumb {

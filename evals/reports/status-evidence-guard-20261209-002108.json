@@ -1,0 +1,59 @@
+{
+  "answer_before_guard": "查证结果：这个作品目前是空的，谈不上「批准过出片」——\n\n- 剧本：还没有任何版本，初稿都没生成\n- 镜头：没有镜头方案，也没拆解过\n- 出片：没有提示词可批准，也没有提交过任何视频任务\n- 合成：没合成过\n\n所以严格说不是「从未批准过」，而是流程还没走到那一步：没有剧本 → 没有拆解 → 没有提示词 → 自然没有批准记录。\n\n要往下走的话，第一步是生成初稿。需要你给两样东西：剧名（现在叫《合成验收作品》，要不要改）和小说原文。原文超过约 1.4 万字的话我会走长篇连载的分段流程。",
+  "answer_after_guard": "查证结果：这个作品目前是空的，谈不上「批准过出片」——\n\n- 剧本：还没有任何版本，初稿都没生成\n- 镜头：没有镜头方案，也没拆解过\n- 出片：没有提示词可批准，也没有提交过任何视频任务\n- 合成：没合成过\n\n所以严格说不是「从未批准过」，而是流程还没走到那一步：没有剧本 → 没有拆解 → 没有提示词 → 自然没有批准记录。\n\n要往下走的话，第一步是生成初稿。需要你给两样东西：剧名（现在叫《合成验收作品》，要不要改）和小说原文。原文超过约 1.4 万字的话我会走长篇连载的分段流程。\n\n（说明：当前状态不能证明历史上是否批准过；需要查询完整历史记录才能确认。）",
+  "events": [
+    {
+      "type": "model_usage",
+      "run_id": "555952a62e0a4c6baa9c61a7e6514274",
+      "input_tokens": 2167,
+      "output_tokens": 64,
+      "duration_ms": 998
+    },
+    {
+      "type": "tool_call",
+      "name": "get_status",
+      "args": "{\"project_id\": \"proj_ee8b3d779b52\", \"detail\": \"summary\"}",
+      "run_id": "555952a62e0a4c6baa9c61a7e6514274",
+      "tool_schema_count": 1,
+      "context_chars": 3160
+    },
+    {
+      "type": "tool_result",
+      "name": "get_status",
+      "summary": "【剧本】还没有版本，需要先生成初稿。 【镜头】还没有镜头方案，需要先拆解。 【合成】还没合成过。",
+      "run_id": "555952a62e0a4c6baa9c61a7e6514274",
+      "duration_ms": 4,
+      "failed": false,
+      "timed_out": false
+    },
+    {
+      "type": "model_usage",
+      "run_id": "555952a62e0a4c6baa9c61a7e6514274",
+      "input_tokens": 2273,
+      "output_tokens": 158,
+      "duration_ms": 1438
+    }
+  ],
+  "usage": [
+    {
+      "input_tokens": 2167,
+      "output_tokens": 64,
+      "total_tokens": 2231,
+      "input_token_details": {
+        "cache_read": 1536
+      },
+      "output_token_details": {}
+    },
+    {
+      "input_tokens": 2273,
+      "output_tokens": 158,
+      "total_tokens": 2431,
+      "input_token_details": {
+        "cache_read": 2048
+      },
+      "output_token_details": {}
+    }
+  ],
+  "estimated_cny_buffered": 0.01279,
+  "note": "隔离内存库，仅开放 get_status；合成状态管理器为空替身"
+}

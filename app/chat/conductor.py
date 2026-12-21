@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import base64
 import logging
+import re
 import threading
 import time
 from typing import Any
@@ -472,6 +473,8 @@ def _finalize_turn(
     """
     if guard_claims:
         final_text = _guard_unverified_claims(final_text, events)
+        final_text = _guard_plan_claim_consistency(
+            store, collector.get("project_id") or project_id, final_text)
     thread = conversation_id or GLOBAL_THREAD
     new_project_id = collector.get("project_id") or project_id
     if save_user:
@@ -521,6 +524,15 @@ _CLAIM_PATTERNS = (
     "个候选故事弧",
     "已提交出片",
     "已批准",
+    # 分集提案相关：没调 plan_story / generate_script 却宣布改了提案或生成了新版本
+    "［本轮动作］",
+    "重新出了",
+    "重新给出",
+    "出了分集提案",
+    "提案已确认",
+    "已确认提案",
+    "按提案扩写",
+    "新版本 ver_",
 )
 
 _FABRICATED_NOTICE = (
@@ -552,7 +564,71 @@ def _guard_unverified_claims(final_text: str, events: list[dict[str, Any]]) -> s
     """回复声称了动作结果、但本轮没有任何真实工具返回时，追加系统更正。"""
     text = final_text or ""
     if _claims_unverified(text, events):
-        return text + _FABRICATED_NOTICE
+        text += _FABRICATED_NOTICE
+    # 当前版本/集的状态不是历史审计；即使 get_status 成功也不能证明从未批准。
+    if any(word in text for word in ("出片", "视频", "提示词")):
+        approval_claim = (r"(?:从未|从来没有|从来没|未曾|不曾|没有|没)\s*(?:被|有|曾经|曾)?\s*批准过"
+                          r"|(?:不存在|没有|无|尚无|未有).{0,6}批准(?:过)?(?:的)?(?:历史|记录)")
+        for match in re.finditer(approval_claim, text):
+            prefix = text[max(0, match.start() - 14):match.start()]
+            denied = re.search(r"(?:而不是|并非|不是)[「『“\" ]*(?:确定)?$", prefix)
+            if not denied and not any(word in prefix for word in ("无法", "不能", "不代表", "不意味着", "不等于", "不确定", "难以", "尚不能")):
+                text += "\n\n（说明：当前状态不能证明历史上是否批准过；需要查询完整历史记录才能确认。）"
+                break
+        for match in re.finditer(r"(?:还没|尚未|没有|未曾|从未|没)提交(?:过)?(?:任何)?(?:出片|视频)", text):
+            prefix = text[max(0, match.start() - 14):match.start()]
+            if not any(word in prefix for word in ("无法", "不能", "不代表", "不意味着", "不等于", "不确定", "难以", "尚不能")):
+                text += "\n\n（说明：已出片数量不能证明是否提交过任务；需要查询任务记录才能确认。）"
+                break
+    return text
+
+
+_PLAN_CLAIM_RE = re.compile(
+    r"(?:提案已(?:经)?确认\s*[（(]?\s*(\d+)\s*集"
+    r"|按\s*(\d+)\s*集(?:的)?(?:提案|版)?\s*(?:扩写|重写|重新|生成|重做)"
+    r"|(?:提案|集数|分集)[^。\n]{0,12}?(?:改成|切成|改为|拆成|分成|变成)\s*(\d+)\s*集"
+    r"|(\d+)\s*集[^。\n]{0,10}?提案[^。\n]{0,6}?(?:已经|已)?确认)"
+)
+
+
+def _guard_plan_claim_consistency(store: Store, project_id: str | None,
+                                  final_text: str) -> str:
+    """正文把集数说顺嘴、但库里提案不是这个数时追加校验说明。
+
+    模型在没改提案时会照着用户口风说「按 3 集扩写」「提案已确认（3 集版）」，
+    用户回头看不到对应结构（2026-12-21 实测）。这里以落库的 story_plan 为准做
+    确定性对账；假设性措辞（建议/可以/如果/要不要）不算事实声明。
+    """
+    text = final_text or ""
+    if not text or not project_id:
+        return text
+    p = store.get_project(project_id)
+    if p is None:
+        return text
+    raw = p.story_plan or {}
+    actual = len(raw.get("episodes") or [])
+    confirmed = str(raw.get("status") or "") == "confirmed"
+    for match in _PLAN_CLAIM_RE.finditer(text):
+        claimed = next((int(g) for g in match.groups() if g), 0)
+        says_confirmed = "确认" in match.group(0)
+        if not claimed:
+            continue
+        if claimed == actual and not (says_confirmed and not confirmed):
+            continue
+        prefix = text[max(0, match.start() - 12):match.start()]
+        if any(w in prefix for w in ("建议", "可以", "如果", "要不要", "是否", "打算", "准备", "考虑", "例如", "比如")):
+            continue
+        if says_confirmed and not confirmed:
+            return (
+                text + f"\n\n（系统校验：当前分集提案（{actual} 集）仍是待确认状态，"
+                f"并没有确认生效；请先让用户确认提案，再生成剧本。）"
+            )
+        if claimed != actual:
+            return (
+                text + f"\n\n（系统校验：当前保存的分集提案实际是 {actual} 集，"
+                f"不是上文提到的 {claimed} 集；本轮并没有把分集改成 {claimed} 集。"
+                f"要改集数需要先重新调用 plan_story 生成新提案并确认，再生成剧本。）"
+            )
     return text
 
 
@@ -802,7 +878,8 @@ def _handle_choice_confirm(
         + (f"\n你的补充说明：{note}" if note else "")
         + "\n下一步按这个选择推进。"
     )
-    return {"reply": reply, "payloads": [], "user_note": "在确认卡上拍板"}
+    return {"reply": reply, "payloads": [], "user_note": "在确认卡上拍板",
+            "choice_confirmed": True}
 
 
 def _run_deterministic_turn(
@@ -816,6 +893,7 @@ def _run_deterministic_turn(
     三条服务入口（_run_turn / chat_stream）共用。返回 None = 本轮不是确定性动作，走 LLM。
     """
     thread = conversation_id or GLOBAL_THREAD
+    choice_confirmed = False
 
     if meta and meta.get("intent") == "resume":
         handled = _handle_resume(
@@ -836,6 +914,7 @@ def _run_deterministic_turn(
             user_text = message or choice["user_note"]
             payloads = choice["payloads"]
             reply = choice["reply"]
+            choice_confirmed = bool(choice.get("choice_confirmed"))
         else:
             approval = _handle_approval(
                 store, project_id=project_id, conversation_id=conversation_id,
@@ -849,13 +928,16 @@ def _run_deterministic_turn(
 
     store.save_chat_message(thread_id=thread, role="user", content=user_text, payload=[meta or {}])
     store.save_chat_message(thread_id=thread, role="assistant", content=reply, payload=payloads, events=[])
-    return {
+    result = {
         "reply": reply,
         "payloads": payloads,
         "events": [],
         "project_id": project_id,
         "thread_id": thread,
     }
+    if choice_confirmed:
+        result["choice_confirmed"] = True
+    return result
 
 
 def _run_turn(

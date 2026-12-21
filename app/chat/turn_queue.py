@@ -27,6 +27,8 @@ class Turn:
     state: str = "queued"
     events: list[dict[str, Any]] = field(default_factory=list)
     stop: Event = field(default_factory=Event)
+    # 保留最初提交的 guide，普通消息改为引导后重试原请求仍能幂等命中。
+    promoted: bool = False
 
 
 class TurnQueue:
@@ -47,7 +49,33 @@ class TurnQueue:
     def _key(thread: str, turn_id: str) -> str:
         return f"{thread}\x00{turn_id}"
 
-    def submit(self, turn: Turn) -> dict[str, Any]:
+    def _interrupt_for_guide(self, thread: str, active_id: str | None) -> None:
+        """在队列锁内核对用户看到的回复，过期点击不能打断下一轮。"""
+        key = self.active.get(thread)
+        active = self.turns.get(key) if key else None
+        if not active or active.state != "running" or (active_id is not None and active.id != active_id):
+            raise ValueError("刚才的回复已结束，请确认后再发送")
+        if active.stop.is_set():
+            raise ValueError("当前回复正在停止，请稍候")
+        active.stop.set()
+
+    def promote(self, thread: str, turn_id: str, active_id: str) -> dict[str, Any]:
+        """就地调整等待顺序，保留消息的图片、引用和请求编号。"""
+        with self.lock:
+            key = self._key(thread, turn_id)
+            turn = self.turns.get(key)
+            if not turn or turn.state != "queued":
+                raise ValueError("这条消息已不在等待队列中")
+            if not (turn.guide or turn.promoted):
+                self._interrupt_for_guide(thread, active_id)
+                queue = self.waiting[thread]
+                queue.remove(key)
+                queue.appendleft(key)
+                turn.promoted = True
+                self._bump(thread)
+            return self._view(turn)
+
+    def submit(self, turn: Turn, *, active_id: str | None = None) -> dict[str, Any]:
         with self.lock:
             key = self._key(turn.thread, turn.id)
             existing = self.turns.get(key)
@@ -60,8 +88,8 @@ class TurnQueue:
             q = self.waiting.setdefault(turn.thread, deque())
             if not turn.guide and len(q) >= 5:
                 raise QueueFull("等待消息已满，请选择引导当前回复")
-            if turn.guide and turn.thread in self.active:
-                self.turns[self.active[turn.thread]].stop.set()
+            if turn.guide:
+                self._interrupt_for_guide(turn.thread, active_id)
             self.turns[key] = turn
             if turn.guide:
                 q.appendleft(key)
@@ -136,7 +164,8 @@ class TurnQueue:
     def _view(self, turn: Turn) -> dict[str, Any]:
         q = self.waiting.get(turn.thread, ())
         key = self._key(turn.thread, turn.id)
-        return {"id": turn.id, "message": turn.message, "guide": turn.guide,
+        return {"id": turn.id, "message": turn.message, "guide": turn.guide or turn.promoted,
+                "image_count": len(turn.images),
                 "state": turn.state, "stopping": turn.stop.is_set(),
                 "position": list(q).index(key) + 1 if key in q else 0}
 

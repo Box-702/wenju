@@ -2,13 +2,14 @@
 // =====================================================================
 // App.vue —— 根组件：创作工作台布局
 //
-//   ┌─────────── 顶栏（品牌 + 批次状态 + 面板开关）──────────────┐
-//   │ 作品导航      │ 创作区（对话）      │ 上下文侧栏      │
-//   └──────────────────────────────────────────────────────┘
+//   ┌────────── 左侧常驻导航 ──────────┬──────── 主内容区 ────────┐
+//   │ 首页/作品/素材库/技能/设置        │ 首页 · 工作台 · 对话面板   │
+//   └──────────────────────────────────┴──────────────────────────┘
+//   （2026-12-21 对齐 Toonflow：全局侧栏替代旧顶栏 + 56px 图标栏）
 // =====================================================================
 
-import { ref, onMounted, onUnmounted, watch } from 'vue'
-import HeaderBar from './components/HeaderBar.vue'
+import { computed, ref, onMounted, onUnmounted, watch } from 'vue'
+import AppSidebar from './components/AppSidebar.vue'
 import HomePage from './components/HomePage.vue'
 import AssetPanel from './components/AssetPanel.vue'
 import PageShell from './components/PageShell.vue'
@@ -20,7 +21,7 @@ import VideoPlayer from './components/video/VideoPlayer.vue'
 import PromptEditor from './components/video/PromptEditor.vue'
 import AssetPreview from './components/AssetPreview.vue'
 import Toast from './components/Toast.vue'
-import IconRail from './components/workbench/IconRail.vue'
+import AppIcon from './components/AppIcon.vue'
 import ScriptHistoryPanel from './components/workbench/ScriptHistoryPanel.vue'
 import WorkbenchView from './components/workbench/WorkbenchView.vue'
 import AgentPanel from './components/workbench/AgentPanel.vue'
@@ -110,9 +111,17 @@ async function onDrop(e) {
 // 拖右缘调宽（220–480px，见下方拖拽逻辑）。
 // 平板/移动（≤1023px）：左右面板变成覆盖式抽屉（fixed + 遮罩），
 // 选中项目 / 对话后自动收起，任何视口不出现横向溢出。
-const isNarrow = ref(window.innerWidth < 1024)
+const isNarrow = ref(window.innerWidth < 1200)
+const isCompact = ref(window.innerWidth < 900)
+const sidebarCollapsedPref = ref(localStorage.getItem('sw-sidebar-collapsed') === '1')
+const sidebarCollapsed = computed(() => isCompact.value || sidebarCollapsedPref.value)
+function toggleSidebar() {
+  sidebarCollapsedPref.value = !sidebarCollapsedPref.value
+  localStorage.setItem('sw-sidebar-collapsed', sidebarCollapsedPref.value ? '1' : '0')
+}
 function onResize() {
-  isNarrow.value = window.innerWidth < 1024
+  isNarrow.value = window.innerWidth < 1200
+  isCompact.value = window.innerWidth < 900
 }
 // 窄屏下选中项目 / 对话 → 收起抽屉（内容已切到中间列，面板挡视线）
 // 视图变化（首页 / 工作区 / 工作台视图 / 各个页面）写进浏览器历史，返回键就能退回去
@@ -134,9 +143,10 @@ watch(() => [store.pid, store.convId], () => {
 // ---- 上下文侧栏宽度：拖右缘调宽；可收起；记忆开合与宽度 ----
 // 220px 起（再窄内容挤爆），480px 封顶（再宽主区就没内容了）。
 // 默认 260px；记忆在 localStorage；窄屏抽屉走媒体查询的 !important 宽度，不吃这份内联样式。
-const CTX_MIN = 220
-const CTX_MAX = 480
-const ctxW = ref(Math.min(CTX_MAX, Math.max(CTX_MIN, Number(localStorage.getItem('sw-ctx-w2')) || 260)))
+const CTX_MIN = 180
+const CTX_MAX = 380
+const defaultCtxW = window.innerWidth < 1360 ? 200 : 220
+const ctxW = ref(Math.min(CTX_MAX, Math.max(CTX_MIN, Number(localStorage.getItem('sw-ctx-w2')) || defaultCtxW)))
 const ctxDragging = ref(false)
 let ctxDrag = null
 function onCtxHandleDown(e) {
@@ -165,6 +175,8 @@ function onCtxHandleUp() {
 onMounted(async () => {
   initNav()
   restorePanelPrefs()
+  // 窄桌面默认收起剧本历史栏（用户可从剧本页右上「修改历史」打开），把宽度让给正文
+  if (!localStorage.getItem('sw-ctx-open') && window.innerWidth < 1360) store.ctxOpen = false
   // 窄屏首屏：两个抽屉默认收起（覆盖 restorePanelPrefs 的桌面默认值）
   if (isNarrow.value) {
     store.rightOpen = false
@@ -187,161 +199,169 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <!-- 首页模式：品牌 + 我的作品；点作品进入工作区 -->
-  <HomePage v-if="store.mode === 'home'" />
+  <div class="app-shell" :style="{ '--sidebar-w': sidebarCollapsed ? '64px' : '232px' }">
+    <AppSidebar :collapsed="sidebarCollapsed" @toggle="toggleSidebar" />
 
-  <!-- 工作区模式：三栏创作布局 -->
-  <template v-else>
-    <!-- 极光背景（弱化版）：内容区仍以对话为主，光斑只做底 -->
-    <div class="aurora soft" aria-hidden="true">
-      <span class="blob blob-blue"></span>
-      <span class="blob blob-violet"></span>
-      <span class="blob blob-red"></span>
-      <span class="grain"></span>
-    </div>
-    <HeaderBar />
-    <!-- 拖拽导入覆盖层 -->
-    <Transition name="fade">
-      <div v-if="dragging" class="drop-overlay" @dragleave="onDragLeave" @drop="onDrop">
-        <div class="drop-zone">
-          <div class="drop-icon">DROP</div>
-          <div class="drop-text">松开以导入剧本文件</div>
-          <div class="drop-hint">.txt / .md / .docx / .pdf</div>
+    <div class="app-main">
+      <!-- 统一暗场背景 + 点阵：首页与工作区共用 -->
+      <div class="aurora soft" aria-hidden="true"><span class="grain"></span></div>
+
+      <!-- 拖拽导入覆盖层 -->
+      <Transition name="fade">
+        <div v-if="dragging" class="drop-overlay" @dragleave="onDragLeave" @drop="onDrop">
+          <div class="drop-zone">
+            <div class="drop-icon">DROP</div>
+            <div class="drop-text">松开以导入剧本文件</div>
+            <div class="drop-hint">.txt / .md / .docx / .pdf</div>
+          </div>
         </div>
-      </div>
-    </Transition>
-    <!-- 即梦式四区（D-73 布局修正）：
-         最左细图标栏 ｜ 上下文栏（仅剧本页：修改历史）｜ 主内容区 ｜ 右侧常驻 Agent 对话面板。
-         资产库/分镜页不再常驻资产树——即梦参考里没有这条固定左栏，且资产页自己有
-         类型 tab 与大卡网格，常驻树只会重复占宽（2026-11-26 用户截图反馈）。 -->
-    <div class="stage-wrap">
-      <IconRail />
-      <!-- 上下文侧栏：只在剧本页放修改历史。桌面拖右缘调宽（220–480px，
-           记忆在 localStorage）；窄屏仍走抽屉媒体查询。 -->
-      <div
-        v-if="store.wbView === 'script' && store.ctxOpen"
-        class="ctx-wrap" :class="{ closed: isNarrow && !store.rightOpen, resizing: ctxDragging }"
-        :style="isNarrow ? null : { width: ctxW + 'px' }"
-      >
-        <ScriptHistoryPanel @collapse="setCtxOpen(false)" />
-      </div>
-      <div
-        v-if="!isNarrow && store.wbView === 'script' && store.ctxOpen"
-        class="ctx-handle" :class="{ on: ctxDragging }"
-        title="拖动调宽（220–480px）"
-        @pointerdown="onCtxHandleDown"
-      />
-      <main class="stage">
-        <WorkbenchView />
-      </main>
-      <div class="agent-wrap" :class="{ closed: !store.agentOpen }">
-        <AgentPanel />
-      </div>
+      </Transition>
+
+      <!-- 首页模式 -->
+      <HomePage v-if="store.mode === 'home'" />
+
+      <!-- 工作区模式：历史栏（仅剧本页）｜主内容区｜右侧常驻 Agent 对话面板 -->
+      <template v-else>
+        <div class="stage-wrap">
+          <div
+            v-if="store.wbView === 'script' && store.ctxOpen"
+            class="ctx-wrap" :class="{ closed: isNarrow && !store.rightOpen, resizing: ctxDragging }"
+            :style="isNarrow ? null : { width: ctxW + 'px' }"
+          >
+            <ScriptHistoryPanel @collapse="setCtxOpen(false)" />
+          </div>
+          <div
+            v-if="!isNarrow && store.wbView === 'script' && store.ctxOpen"
+            class="ctx-handle" :class="{ on: ctxDragging }"
+            title="拖动调宽（200–440px）"
+            @pointerdown="onCtxHandleDown"
+          />
+          <main class="stage">
+            <WorkbenchView />
+          </main>
+          <div class="agent-wrap" :class="{ closed: !store.agentOpen }">
+            <AgentPanel />
+          </div>
+        </div>
+        <button
+          v-if="!store.agentOpen"
+          class="agent-reopen ghost"
+          title="打开对话面板"
+          @click="toggleAgentPanel()"
+        >
+          <AppIcon name="send" /> 对话
+        </button>
+      </template>
     </div>
-    <button
-      v-if="!store.agentOpen"
-      class="agent-reopen ghost"
-      title="打开 Agent 对话面板"
-      @click="toggleAgentPanel()"
+
+    <!-- 全屏页面：资产库 / 技能 / 我的作品 -->
+    <PageShell
+      v-if="store.overlay === 'assets'"
+      title="资产库"
+      :subtitle="store.pid ? '角色定妆照 · 角色音色 · 场景图 · 成片' : '先选一部作品'"
+      :back-text="store.mode === 'home' ? '返回首页' : '返回对话'"
+      @close="store.overlay = null"
     >
-      对话
-    </button>
-  </template>
+      <AssetPanel section="assets" />
+    </PageShell>
 
-  <!-- 页面：资产库 / 技能 / 产出 / 我的作品。
-       放在工作区分支**外面**——这些是「点进去的一个新页面」，从首页的输入框
-       也能进（首页的 Skill 胶囊、@ 引用都指向它们）；之前挂在 v-else 里，
-       首页点「Skill」只改状态不渲染，看起来就是「点不了」。 -->
-  <PageShell
-    v-if="store.overlay === 'assets'"
-    title="资产库"
-    :subtitle="store.pid ? '角色定妆照 · 角色音色 · 场景图 · 成片' : '先选一部作品'"
-    @close="store.overlay = null"
-  >
-    <AssetPanel section="assets" />
-  </PageShell>
+    <SkillsPage v-if="store.overlay === 'skills'" @close="store.overlay = null" />
 
-  <SkillsPage v-if="store.overlay === 'skills'" @close="store.overlay = null" />
+    <PageShell
+      v-if="store.overlay === 'tasks'"
+      title="我的作品"
+      subtitle="每部作品一个对话"
+      :back-text="store.mode === 'home' ? '返回首页' : '返回对话'"
+      @close="store.overlay = null"
+    >
+      <AssetPanel section="tasks" />
+    </PageShell>
 
-  <PageShell
-    v-if="store.overlay === 'tasks'"
-    title="我的作品"
-    subtitle="每部作品一个对话"
-    @close="store.overlay = null"
-  >
-    <AssetPanel section="tasks" />
-  </PageShell>
-
-  <NewProjectModal />
-  <SettingsModal
-    :open="store.showSettings"
-    @close="store.showSettings = false; loadModelStatus()"
-  />
+    <NewProjectModal />
+    <SettingsModal
+      :open="store.showSettings"
+      @close="store.showSettings = false; loadModelStatus()"
+    />
     <!-- 资产大图预览：点提示词里的 @引用 打开 -->
-  <AssetPreview />
+    <AssetPreview />
 
-  <!-- 提示词编辑器：提到 App 层，右侧栏与产出页都能打开同一份 -->
-  <PromptEditor
-    v-if="store.editingPrompt"
-    :shot="store.editingPrompt"
-    :history="store.promptHistory"
-    :history-loading="store.promptHistoryLoading"
-    @close="closePromptEditor"
-    @review="onPromptReview"
-  />
-  <PatchDrawer />
+    <!-- 提示词编辑器：提到 App 层，右侧栏与产出页都能打开同一份 -->
+    <PromptEditor
+      v-if="store.editingPrompt"
+      :shot="store.editingPrompt"
+      :history="store.promptHistory"
+      :history-loading="store.promptHistoryLoading"
+      @close="closePromptEditor"
+      @review="onPromptReview"
+    />
+    <PatchDrawer />
 
-  <!-- 全局视频播放器：任何视图设 store.playingVideo 都能弹（即梦式行内/浮层预览）。 -->
-  <div v-if="store.playingVideo" class="modal-backdrop" @click.self="closeVideo()">
-    <div class="modal-card wide">
-      <VideoPlayer
-        :url="store.playingVideo.url"
-        :title="store.playingVideo.title"
-        :meta="store.playingVideo.meta"
-        @close="closeVideo()"
-      />
+    <!-- 全局视频播放器：任何视图设 store.playingVideo 都能弹（即梦式行内/浮层预览）。 -->
+    <div v-if="store.playingVideo" class="modal-backdrop" @click.self="closeVideo()">
+      <div class="modal-card wide">
+        <VideoPlayer
+          :url="store.playingVideo.url"
+          :title="store.playingVideo.title"
+          :meta="store.playingVideo.meta"
+          @close="closeVideo()"
+        />
+      </div>
     </div>
+    <Toast />
   </div>
-  <Toast />
 </template>
 
 <style scoped>
-/* 舞台 + 右侧上下文栏 */
-/* 进入工作区的入场动效：自上而下渐入。
-   幅度刻意小（12px）——太大会像「弹出来」，不像「打开」。 */
+/* ---------- 全局外壳：左常驻侧栏 + 右主区 ---------- */
+.app-shell {
+  display: grid;
+  grid-template-columns: var(--sidebar-w, 232px) minmax(0, 1fr);
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
+}
+.app-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100dvh;
+  overflow: hidden;
+}
+.app-main > :not(.aurora):not(.drop-overlay):not(.agent-reopen) { position: relative; z-index: 1; }
+
+/* 舞台 + 右侧对话栏 + 剧本历史栏 */
 @keyframes ctx-slide-in {
-  from { opacity: 0; transform: translateX(10px); }
+  from { opacity: 0; transform: translateX(-8px); }
   to { opacity: 1; transform: none; }
 }
-
 @keyframes stage-drop-in {
-  from { opacity: 0; transform: translateY(-12px); }
+  from { opacity: 0; transform: translateY(-8px); }
   to { opacity: 1; transform: none; }
 }
 
 .stage-wrap {
   display: flex;
-  height: calc(100dvh - var(--header-h));
+  flex: 1;
   min-width: 0;
   min-height: 0;
+  height: 100%;
+  animation: stage-drop-in 240ms var(--ease) backwards;
 }
 
-/* 第二列上下文栏（IconRail 右边，仅剧本页）：宽度由拖拽手柄决定
-   （220–480px，默认 260px，记忆在 localStorage）。
-   position:relative 必给：.aurora 是 fixed z:0 的光斑层，static 的列会被
-   整个盖黑（2026-11-20 截图验收抓到：图标栏/上下文栏整列发黑，内容其实都在）。 */
+/* 第二列上下文栏（仅剧本页）：宽度由拖拽手柄决定（200–440px，默认 240px）。 */
 .ctx-wrap {
   position: relative;
   flex: none;
-  width: 260px; /* 兜底值；实际宽度走内联样式（拖拽记忆） */
+  width: 220px;
   min-height: 0;
   animation: ctx-slide-in 240ms var(--ease) backwards;
   transition: width 160ms var(--ease), opacity 200ms var(--ease);
   overflow: hidden;
   border-right: 1px solid var(--line);
-  background: var(--surface);
+  background: #131518;
 }
-/* 拖动中关掉宽度过渡，否则手柄和列会互相追着跑 */
 .ctx-wrap.resizing { transition: none; }
 .ctx-wrap.closed {
   width: 0;
@@ -349,7 +369,6 @@ onUnmounted(() => {
   pointer-events: none;
 }
 
-/* 拖宽手柄：叠在侧栏右缘的细命中区（净占宽 0），hover/拖动时亮出竖线 */
 .ctx-handle {
   position: relative; flex: none; width: 7px;
   margin-left: -4px; margin-right: -3px;
@@ -358,17 +377,16 @@ onUnmounted(() => {
 .ctx-handle::after {
   content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px;
   border-radius: 1px; background: transparent;
-  transition: background 130ms var(--ease);
+  transition: background 140ms var(--ease);
 }
 .ctx-handle:hover::after { background: var(--sel-line); }
 .ctx-handle.on::after { background: var(--sel-bar); }
 
-/* 右侧 Agent 对话面板（即梦式常驻右栏）：收起时 width:0，主区自动补位。
-   同 ctx-wrap：必须 relative，否则光斑层盖住面板底。 */
+/* 右侧 Agent 对话面板：常驻右栏，收起时 width:0，主区自动补位。 */
 .agent-wrap {
   position: relative;
   flex: none;
-  width: clamp(360px, 30vw, 460px);
+  width: clamp(330px, 25vw, 380px);
   min-height: 0;
   transition: width 200ms var(--ease), opacity 200ms var(--ease);
   overflow: hidden;
@@ -379,25 +397,22 @@ onUnmounted(() => {
   pointer-events: none;
 }
 
-/* 收起后的重开浮标（右下角，即梦把 Agent 收进图标时也有类似入口） */
+/* 收起后的重开浮标 */
 .agent-reopen {
-  position: fixed; right: 18px; bottom: 18px; z-index: 70;
-  height: 34px; padding: 0 14px; border-radius: var(--radius-full);
-  border: 1px solid var(--line-strong);
-  background: var(--panel-solid, var(--surface));
-  box-shadow: var(--shadow-2);
-  font-size: 12.5px;
+  position: fixed; right: 20px; bottom: 20px; z-index: 70;
+  height: 38px; padding: 0 15px; border-radius: 999px;
+  background: var(--accent); color: #fff;
+  box-shadow: 0 8px 22px rgba(64, 158, 255, .32);
+  font-size: 13px; font-weight: 500;
 }
+.agent-reopen:hover:not(:disabled) { background: var(--accent-hover); }
+.agent-reopen :deep(svg) { width: 15px; height: 15px; }
 
-/* 主舞台：对话流 + 输入区 */
-/* flex:1 必给——.stage-wrap 是 flex 行，不给的话它按内容宽排，整块会挤到左边 */
+/* 主舞台 */
 .stage {
   display: flex;
   flex: 1;
   flex-direction: column;
-  /* 进入工作区：从上方渐入（配合 rightOpen 的收起 → 展开也有同样的入场感） */
-  animation: stage-drop-in 280ms var(--ease) backwards;
-  height: calc(100dvh - var(--header-h));
   min-width: 0;
   min-height: 0;
   position: relative;
@@ -406,45 +421,42 @@ onUnmounted(() => {
 /* 拖拽导入覆盖层 */
 .drop-overlay {
   position: fixed; inset: 0; z-index: 9000;
-  background: color-mix(in oklch, var(--bg) 85%, transparent);
+  background: rgba(10, 11, 13, .86);
   backdrop-filter: blur(8px);
   display: flex; align-items: center; justify-content: center;
 }
 .drop-zone {
   display: flex; flex-direction: column; align-items: center; gap: 12px;
-  padding: 40px 60px; border-radius: var(--radius-md);
-  border: 1px dashed var(--line-strong);
-  background: var(--panel);
+  padding: 40px 60px; border-radius: 14px;
+  border: 1px dashed var(--sel-line);
+  background: var(--surface);
   box-shadow: var(--shadow-3);
 }
 .drop-icon {
-  display: grid; place-items: center; width: 60px; height: 60px; border-radius: var(--radius-md);
+  display: grid; place-items: center; width: 60px; height: 60px; border-radius: 12px;
   border: 1px solid var(--line-strong);
-  color: var(--gold); font: 500 12px/1 var(--mono); letter-spacing: 0.12em;
-  background: transparent;
+  color: var(--accent); font: 500 12px/1 var(--mono); letter-spacing: 0.12em;
+  background: var(--accent-soft);
 }
 .drop-text { font-size: 18px; font-weight: 600; color: var(--ink); }
 .drop-hint { font-size: 13px; color: var(--muted); }
-.fade-enter-active, .fade-leave-active { transition: opacity 200ms var(--ease); }
+.fade-enter-active, .fade-leave-active { transition: opacity 180ms var(--ease); }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
 
-/* ---------- 响应式：≤1023px 上下文栏与 Agent 面板抽屉化 ---------- */
-/* 即梦式四区在窄屏收不成四列：第二列（上下文栏）与右列（Agent 面板）
-   变覆盖式抽屉，主内容区保持全宽；开合仍由 store.rightOpen / agentOpen 驱动。 */
-@media (max-width: 1023px) {
+/* ---------- 响应式：<1200px 上下文栏与 Agent 面板抽屉化 ---------- */
+@media (max-width: 1199px) {
   .ctx-wrap,
   .agent-wrap {
     position: fixed;
-    top: var(--header-h); bottom: 0;
+    top: 0; bottom: 0;
     z-index: 60;
     width: min(86vw, 400px) !important;
-    background: var(--surface);
+    background: #131518;
     box-shadow: var(--shadow-3);
-    transition: transform 280ms var(--ease), visibility 280ms;
+    transition: transform 260ms var(--ease), visibility 260ms;
   }
-  .ctx-wrap { left: 56px; border-right: 1px solid var(--line); }
+  .ctx-wrap { left: var(--sidebar-w, 64px); border-right: 1px solid var(--line); }
   .agent-wrap { right: 0; border-left: 1px solid var(--line); }
-  /* 抵消桌面的 width+opacity 塌缩：抽屉用 transform 出入场 */
   .ctx-wrap.closed,
   .agent-wrap.closed {
     opacity: 1;

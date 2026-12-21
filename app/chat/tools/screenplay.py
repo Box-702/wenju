@@ -200,7 +200,13 @@ def build(ctx: ToolContext) -> list:
         if not raw.get("episodes"):
             return "还没有故事提案，先让我「读原文做分集提案」。"
         if raw.get("status") == "confirmed":
-            return "这套提案已经是确认状态，直接说「生成初稿」即可按集扩写。"
+            n_ep = len(raw.get("episodes") or [])
+            n_ev = len((raw.get("understanding") or {}).get("events") or [])
+            return (
+                f"这套提案已经是确认状态（共 {n_ep} 集、{n_ev} 件关键事件），本次没有改动。"
+                f"直接生成会按当前这 {n_ep} 集提案扩写；如果要改集数或分集，"
+                f"必须先重新调用 plan_story 生成新提案并再次确认，不能直接说已改成别的集数。"
+            )
         sp = StoryPlan.model_validate(raw)
         sp.status = "confirmed"
         store.set_story_plan(p.id, sp.model_dump())
@@ -300,14 +306,17 @@ def build(ctx: ToolContext) -> list:
         version_label = f"初始生成（{span_label}）" if span_label else "初始生成"
         if story_plan is not None:
             version_label = f"按提案扩写（{len(story_plan.episodes)} 集）"
+        note_parts = ["按已确认的分集提案扩写" if story_plan is not None else "按原文生成初稿"]
+        if style in ("mixed", "vernacular", "classical"):
+            note_parts.append("台词：" + {"mixed": "白话为主，保留古味",
+                                          "vernacular": "现代白话",
+                                          "classical": "保留文言"}[style])
         version = store.create_version(
             p,
             script,
             source_type="generation",
             label=version_label,
-            notes=f"生成模式：{artifacts.get('mode', 'n/a')}"
-                  + (f"；故事提案：{artifacts.get('story_plan')}" if artifacts.get("story_plan") else "")
-                  + (f"；台词语言：{style}" if style else ""),
+            notes="；".join(note_parts),
             parent_version_id=p.current_version_id,
             set_current=True,
         )
@@ -339,8 +348,9 @@ def build(ctx: ToolContext) -> list:
         if artifacts.get("naming_degraded"):
             # 名层护栏重跑后人物/地点名仍是拼音：如实说出来，别让用户以为一切正常。
             tail += "（注意：这次模型把人物或地点名写成了拼音，可能需要在对话里让我改名）"
+        mode_note = f"按 {len(story_plan.episodes)} 集提案扩写" if story_plan is not None else "按原文生成"
         return (
-            f"已生成初稿版本 {version.id}（模式：{artifacts.get('mode')}）："
+            f"已生成初稿版本 {version.id}（{mode_note}）："
             f"共 {len(script.scenes)} 场，{len(script.characters)} 个人物，"
             f"{len(script.locations)} 个地点。{coverage}。梗概：{script.logline}。{tail}"
             f"你可以说「把对白改口语一点」「节奏改紧凑」等让我开始改编。"

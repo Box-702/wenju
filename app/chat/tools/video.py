@@ -542,8 +542,31 @@ def build(ctx: ToolContext) -> list:
         """查看项目现在走到哪一步了：剧本、镜头、出片、合成、后台任务，一次给全。
         用户问「进度怎么样 / 到哪了 / 拆好了吗 / 出片了吗 / 合成好了没 / 哪些还没批准」都调这个，
         不要凭记忆回答，也不要靠猜。参数：project_id=项目 id；detail=summary（默认，概况）
-        或 shots（附逐镜清单，用户要看具体镜头时才用）。"""
+        、shots（附逐镜清单）或 history（查现存批准请求、镜头快照及视频任务历史）。
+        查询历史时，空记录不能证明从未发生，批准请求确认不等于片子已出片。"""
         p = ctx.project(project_id)
+        if str(detail).lower() == "history":
+            evidence = store.video_history_evidence(p.id, limit=10)
+            approvals = evidence["approvals"]
+            versions = evidence["versions"]
+            jobs = evidence["jobs"]
+            lines = ["【历史记录】仅展示现存记录；没有记录不能证明过去从未发生。"]
+            kinds = {"production": "生产预算确认", "prompt": "提示词批准请求", "unknown": "其他确认请求"}
+            approval_status = {"pending": "待确认", "confirmed": "已确认", "cancelled": "已取消", "expired": "已失效"}
+            for row in approvals:
+                lines.append(f"- {kinds[row['kind']]} {row['id']}：{approval_status.get(row['status'], '状态未知')}，{row['created_at']}")
+            for row in versions:
+                episode = f"第 {row['episode']} 集" if row["episode"] is not None else "整片"
+                lines.append(f"- 镜头方案 {row['id']}（{episode}）：记录中已批准提示词 {row['approved_shots']}，{row['created_at']}")
+            for row in jobs:
+                label = {"provider_id_recorded": "已记录服务商任务号", "submission_unknown": "提交结果未知", "local_record_only": "仅有任务记录"}[row["submission_evidence"]]
+                job_status = JOB_STATUS_LABELS.get(row["status"], "提交结果未知" if row["status"] == "submission_unknown" else "状态未知")
+                lines.append(f"- 视频任务 {row['id']}：{job_status}，{label}，{row['created_at']}")
+            if not approvals and not versions and not jobs:
+                lines.append("当前没有可查的相关记录。")
+            if any(evidence["truncated"].values()):
+                lines.append("部分历史记录未显示。")
+            return "\n".join(lines)
         blocks: list[str] = []
 
         # 剧本

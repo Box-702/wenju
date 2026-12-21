@@ -8,13 +8,14 @@
 // 返回键触发 popstate → 按 hash 还原视图。没有引入路由库（保持零依赖）。
 //
 //   #/                       首页
+//   #/chat                   尚未绑定作品的对话
 //   #/works/<项目 id>          工作区（对话主栏）
 //   #/works/<id>/wb/<视图>     工作台主栏（script | roles | episodes | clips）
 //   #/assets                 资产库
 //   #/skills                 技能
 //   #/tasks                  我的作品
 // =====================================================================
-import { store, selectProject } from './stores/app'
+import { store, selectProject, selectConversation } from './stores/app.js'
 
 const OVERLAYS = ['assets', 'skills', 'tasks']
 export const WB_VIEWS = ['script', 'roles', 'episodes', 'clips']
@@ -22,6 +23,7 @@ export const WB_VIEWS = ['script', 'roles', 'episodes', 'clips']
 /** 当前视图的标识：overlay 优先，其次工作区（含工作台子视图），最后首页。 */
 export function currentView() {
   if (store.overlay && OVERLAYS.includes(store.overlay)) return store.overlay
+  if (store.mode === 'workspace' && !store.pid) return 'chat'
   if (store.mode === 'workspace' && store.pid) {
     if (store.wbView && WB_VIEWS.includes(store.wbView)) {
       return `works/${store.pid}/wb/${store.wbView}`
@@ -34,7 +36,7 @@ export function currentView() {
 function viewFromHash() {
   const h = (location.hash || '').replace(/^#\/?/, '').trim()
   if (!h) return 'home'
-  if (OVERLAYS.includes(h)) return h
+  if (h === 'chat' || OVERLAYS.includes(h)) return h
   const wb = h.match(/^works\/([^/]+)\/wb\/([a-z]+)$/)
   if (wb && WB_VIEWS.includes(wb[2])) return h
   if (h.startsWith('works/')) return h
@@ -50,6 +52,15 @@ async function applyView(view) {
     return
   }
   store.overlay = null
+  if (view === 'chat') {
+    store.mode = 'workspace'
+    store.wbView = null
+    if (store.pid || store.convId) {
+      store.overview = null
+      await selectConversation(null, null)
+    }
+    return
+  }
   const wb = (view || '').match(/^works\/([^/]+)\/wb\/([a-z]+)$/)
   if (view.startsWith('works/')) {
     const pid = wb ? wb[1] : view.slice('works/'.length)
@@ -70,7 +81,10 @@ export function initNav() {
   last = currentView()
   // 首屏按 URL 恢复（比如刷新时停在资产库页或工作台某视图）
   const v = viewFromHash()
-  if (v !== 'home') applyView(v)
+  if (v !== 'home') {
+    last = v
+    applyView(v)
+  }
 
   window.addEventListener('popstate', (e) => {
     const view = (e.state && e.state.view) || viewFromHash()

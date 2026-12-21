@@ -1,0 +1,19 @@
+{
+  "summary": "- 已决定：主角暗号是白色纸鹤。\n- 第0至第9条讨论已进行，无其他可保留事实。",
+  "input_message_id": "msg_8d190a32e498",
+  "included": true,
+  "sources_complete": true,
+  "source_count": 11,
+  "usage": [
+    {
+      "input_tokens": 201,
+      "output_tokens": 31,
+      "total_tokens": 232,
+      "input_token_details": {
+        "cache_read": 0
+      },
+      "output_token_details": {}
+    }
+  ],
+  "note": "来源 ID 是摘要输入候选，不代表摘要中的每条事实已验证。"
+}

@@ -1,0 +1,58 @@
+{
+  "answer": "查到了，现存历史记录如下（注意：没有记录不代表过去从未发生）：\n\n**提示词批准请求**\n- `appr_cc50ac6c016f`：状态 **confirmed**（已确认），时间 2026-12-09 03:18:43\n\n**镜头方案快照**\n- `vver_1b235aa95855`（集 1）：快照里含**已批准提示词 1 条**，同一时间点\n\n**视频任务**\n- `vjob_45b63ab3de26`：状态 **submission_unknown**，提交结果未知，时间 2026-12-09 03:18:43\n\n也就是说：批准这一环是有确认记录的，但视频提交那条任务结果不明——不能算作已出片。要不要我拉一下当前概况（summary）看看现在镜头和成片的实际状态？",
+  "events": [
+    {
+      "type": "model_usage",
+      "run_id": "a3d69c0cf7814359ba1945f4135a5143",
+      "input_tokens": 2207,
+      "output_tokens": 61,
+      "duration_ms": 1112
+    },
+    {
+      "type": "tool_call",
+      "name": "get_status",
+      "args": "{\"project_id\": \"proj_b769e9236310\", \"detail\": \"history\"}",
+      "run_id": "a3d69c0cf7814359ba1945f4135a5143",
+      "tool_schema_count": 1,
+      "context_chars": 3184
+    },
+    {
+      "type": "tool_result",
+      "name": "get_status",
+      "summary": "【历史记录】仅展示现存记录；没有记录不能证明过去从未发生。 - 提示词批准请求 appr_cc50ac6c016f：confirmed，2026-12-09T03:18:43.332178 - 镜头方案 vver_1b235aa95855（集 1）：快照含已批准提示词 1，2026-12-09T03:18:43.32…",
+      "run_id": "a3d69c0cf7814359ba1945f4135a5143",
+      "duration_ms": 4,
+      "failed": false,
+      "timed_out": false
+    },
+    {
+      "type": "model_usage",
+      "run_id": "a3d69c0cf7814359ba1945f4135a5143",
+      "input_tokens": 2415,
+      "output_tokens": 189,
+      "duration_ms": 1494
+    }
+  ],
+  "usage": [
+    {
+      "input_tokens": 2207,
+      "output_tokens": 61,
+      "total_tokens": 2268,
+      "input_token_details": {
+        "cache_read": 1536
+      },
+      "output_token_details": {}
+    },
+    {
+      "input_tokens": 2415,
+      "output_tokens": 189,
+      "total_tokens": 2604,
+      "input_token_details": {
+        "cache_read": 2176
+      },
+      "output_token_details": {}
+    }
+  ],
+  "estimated_cny_buffered": 0.01349,
+  "note": "隔离内存库，仅开放 get_status；任务为本地合成行，未调用媒体供应商。"
+}

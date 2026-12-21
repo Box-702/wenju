@@ -6,11 +6,18 @@
 // 标题栏右侧面板图标可收起（2026-11-26 用户要求），收起后由 App.vue 在
 // 主区左缘显示竖排「修改历史」标签恢复；开合状态记在 localStorage。
 // =====================================================================
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import AppIcon from '../AppIcon.vue'
-import { store } from '../../stores/app'
+import { store, selectScriptVersion } from '../../stores/app'
 
 const emit = defineEmits(['collapse'])
+const loadingId = ref('')
+
+async function pick(versionId) {
+  if (!versionId || versionId === store.viewerVersionId || loadingId.value) return
+  loadingId.value = versionId
+  try { await selectScriptVersion(versionId) } finally { loadingId.value = '' }
+}
 
 // 实际后端取值：generation | agent_adaptation | import | manual_edit
 const SOURCE_LABELS = {
@@ -48,20 +55,26 @@ const versions = computed(() => store.versions || [])
       <p v-if="!versions.length" class="hp-empty">
         还没有版本记录——生成或改编一次剧本后，这里会留下每一次修改。
       </p>
-      <details v-for="(v, i) in versions" :key="v.id" class="hp-row" :class="{ on: i === 0 }">
-        <summary class="hp-sum">
-          <span class="hp-desc">{{ v.label || '（未命名版本）' }}</span>
-          <span class="hp-meta">
-            <span class="hp-badge">{{ sourceLabel(v.source_type) }}</span>
-            版本 {{ String(v.id).slice(-6) }} · {{ fmtMinute(v.created_at) }}
-          </span>
-        </summary>
-        <p class="hp-notes">{{ v.notes || '这一版没有留下说明' }}</p>
-      </details>
+      <button
+        v-for="(v, i) in versions" :key="v.id"
+        type="button"
+        class="hp-row" :class="{ on: v.id === store.viewerVersionId }"
+        title="点击查看这一版正文"
+        @click="pick(v.id)"
+      >
+        <span class="hp-desc">{{ v.label || '（未命名版本）' }}</span>
+        <span class="hp-meta">
+          <span class="hp-badge">{{ sourceLabel(v.source_type) }}</span>
+          版本 {{ String(v.id).slice(-6) }} · {{ fmtMinute(v.created_at) }}
+          <span v-if="i === 0" class="hp-tag">当前</span>
+          <span v-else-if="v.id === store.viewerVersionId" class="hp-tag viewing">查看中</span>
+          <span v-else-if="loadingId === v.id" class="hp-tag">加载…</span>
+        </span>
+      </button>
     </div>
     <div class="hp-foot">
       <AppIcon name="info" />
-      <span>最新一版即当前生效的剧本</span>
+      <span>点一条版本可切换查看；最新一版是当前生效剧本</span>
     </div>
   </div>
 </template>
@@ -74,9 +87,9 @@ const versions = computed(() => store.versions || [])
 }
 .hp-title { font-size: 14px; font-weight: 600; color: var(--ink); }
 .hp-cnt {
-  font-family: var(--mono); font-size: 10px; color: var(--gold);
-  padding: 1px 6px; border-radius: 3px;
-  border: 1px solid color-mix(in oklch, var(--gold) 40%, transparent);
+  font-family: var(--mono); font-size: 10px; color: var(--accent);
+  padding: 1px 6px; border-radius: 4px;
+  background: var(--accent-soft);
 }
 .hp-collapse {
   margin-left: auto; width: 24px; height: 24px;
@@ -90,33 +103,32 @@ const versions = computed(() => store.versions || [])
 .hp-empty { padding: 16px 8px; font-size: 12px; color: var(--dim); text-align: center; line-height: 1.7; }
 .hp-row {
   position: relative;
+  display: flex; flex-direction: column; align-items: stretch; gap: 3px;
+  width: 100%; padding: 8px 10px; text-align: left; font: inherit; cursor: pointer;
   border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
   background: transparent; margin: 0; overflow: hidden;
 }
 .hp-row.on {
-  background: rgba(255, 255, 255, .035);
+  background: var(--sel-bg);
+  border-radius: 8px;
 }
 .hp-row.on::before {
-  content: ''; position: absolute; top: 10px; bottom: 10px; left: 0;
+  content: ''; position: absolute; top: 8px; bottom: 8px; left: 2px;
   width: 2px; border-radius: 2px; background: var(--sel-bar);
 }
-.hp-sum {
-  display: flex; flex-direction: column; gap: 3px;
-  padding: 8px 10px; cursor: pointer; list-style: none;
+.hp-row:hover { background: rgba(255, 255, 255, .045); }
+.hp-desc { font-size: 12.5px; color: var(--ink); line-height: 1.5; }
+.hp-meta {
+  font-size: 10.5px; color: var(--dim);
+  display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.hp-sum::-webkit-details-marker { display: none; }
-.hp-sum:hover { background: rgba(255, 255, 255, .045); }
-.hp-desc { font-size: 12px; color: var(--ink); line-height: 1.5; }
-.hp-meta { font-size: 10.5px; color: var(--dim); display: flex; align-items: center; gap: 6px; }
 .hp-badge {
   font-style: normal; color: var(--muted);
-  padding: 0 5px; border-radius: 3px;
-  border: 1px solid var(--line);
+  padding: 0 5px; border-radius: 4px; margin-right: 5px;
+  background: rgba(255, 255, 255, .06);
 }
-.hp-notes {
-  margin: 0; padding: 8px 10px; border-top: 1px dashed var(--line);
-  font-size: 11.5px; color: var(--muted); line-height: 1.6;
-}
+.hp-tag { font-size: 10px; color: var(--accent); margin-left: 6px; }
+.hp-tag.viewing { color: var(--muted); }
 .hp-foot {
   display: flex; align-items: center; gap: 6px; flex: none;
   padding: 8px 12px; border-top: 1px solid var(--line);

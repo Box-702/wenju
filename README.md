@@ -104,7 +104,8 @@
 - `app/video/`：视频 Provider 抽象层 + 异步任务队列 + 连续性解析 + FFmpeg 拼接。
 - `app/api/`：**REST 路由包**，按域拆分为 system / projects / versions / chat / video / cast / memory / blockout / production；统一经 `api/deps.py` 取依赖。
 - `app/store.py`：业务持久化（SQLAlchemy，Postgres / SQLite）。
-- `frontend/`：Vue 3 + Vite 单页，三栏布局（聊天 + 创作区 + Inspector）。
+- `frontend/`：Vue 3 + Vite 单页，Toonflow 式外壳（全局左侧栏 + 主区 + 右侧对话面板），
+  首页为标题 + 主输入卡 + 作品封面卡网格。
 
 ### LangGraph 图拓扑
 
@@ -274,17 +275,16 @@ Wenju/
 │
 ├── frontend/
 │   └── src/
-│       ├── App.vue           # 三栏布局
+│       ├── App.vue           # 全局侧栏 + 主区外壳（D-116）
 │       ├── stores/app.js     # 全局状态
 │       └── components/
+│           ├── AppSidebar.vue        # 全局左侧导航（首页/工作区/浮层共用）
+│           ├── HomePage.vue          # 首页（主输入卡 + 最近作品封面卡）
 │           ├── AssetPanel.vue        # 资产库（角色 / 场景 / 成片 / 白模 / 演员库）
 │           ├── SettingsModal.vue     # 模型 / Provider / 偏好 / 记忆 / 工作目录设置
-│           ├── ShotList.vue          # 镜头列表（按镜头组折叠）
-│           ├── VideoWorkbench.vue    # 视频工作台（批次 / 任务 / 提示词包导出）
-│           ├── ContextPanel.vue      # 右侧上下文栏（大纲 / 镜头 / 资产 / 白模 / 技能）
 │           ├── ApprovalCard.vue      # 批准镜头提示词的确认卡（D-43 硬闸门）
 │           ├── ProductionBudgetCard.vue # 生产流水线的预算确认卡（D-62）
-│           └── ...
+│           └── workbench/            # 工作台四视图 + 对话面板（AgentPanel）
 │
 ├── docs/                     # ★ 文档
 │   ├── README.md             #   文档索引（先读这个）
@@ -305,7 +305,7 @@ Wenju/
 │   ├── runner.py             #   引擎
 │   └── fixtures/             #   录制的真实产出（离线回归用）
 │
-└── tests/                    # 测试套件（941 tests，78 个测试文件）
+└── tests/                    # 测试套件（1031 tests，86 个测试文件）
 ```
 
 ## 环境变量
@@ -343,7 +343,7 @@ Wenju/
 
 ```bash
 python -m pytest tests -q
-# 964 passed（2026-12-03 实测；测试警告见 DEVELOPMENT T-61）
+# 1031 passed，2 warnings（2026-12-21 实测）
 ```
 
 ## 提示词质量 eval

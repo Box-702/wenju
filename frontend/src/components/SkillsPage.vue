@@ -95,7 +95,7 @@ async function submitImport() {
     </div>
     <header class="page-head">
       <button class="back" type="button" @click="emit('close')">
-        <AppIcon name="arrow-left" /> 返回对话
+        <AppIcon name="arrow-left" /> {{ store.mode === 'home' ? '返回首页' : '返回对话' }}
       </button>
       <h2>技能</h2>
       <div class="head-actions">
@@ -165,11 +165,13 @@ async function submitImport() {
 /* 整页浮层：底色与首页一致（极光 + 深底），不再是「死黑一块」 */
 .page {
   position: fixed;
-  inset: 0;
+  top: 0; right: 0; bottom: 0; left: var(--sidebar-w, 232px);
   z-index: 40;
   display: flex;
   flex-direction: column;
-  background: var(--bg);
+  background:
+    radial-gradient(900px 520px at 84% -8%, rgba(64, 158, 255, .08), transparent 70%),
+    var(--bg);
 }
 .page-head, .page-body { position: relative; z-index: 1; }
 
@@ -177,19 +179,19 @@ async function submitImport() {
   display: flex;
   align-items: center;
   gap: 14px;
-  padding: 14px 20px;
+  padding: 18px clamp(20px, 3vw, 32px);
   border-bottom: 1px solid var(--line);
 }
 
 .page-head h2 {
   margin: 0; flex: 1;
-  font-size: 15px; font-weight: 600; letter-spacing: .04em; color: var(--ink);
+  font-size: 20px; font-weight: 600; color: var(--ink);
 }
 
 .back {
   display: inline-flex; align-items: center; gap: 6px;
-  height: 30px; padding: 0 10px; border-radius: var(--radius-sm);
-  background: transparent; border: 1px solid var(--line);
+  height: 32px; padding: 0 10px; border-radius: var(--radius-md);
+  background: transparent; border: none;
   color: var(--muted); font-size: 12.5px; font-family: inherit; cursor: pointer;
 }
 .back:hover { color: var(--ink); background: rgba(255, 255, 255, .07); }
@@ -199,31 +201,32 @@ async function submitImport() {
 
 .page-body {
   flex: 1; overflow-y: auto;
-  max-width: 860px; width: 100%; margin: 0 auto;
-  padding: 22px 20px 48px;
+  max-width: 1000px; width: 100%; margin: 0 auto;
+  padding: 24px clamp(20px, 3vw, 32px) 48px;
 }
 
 .page-hint {
-  margin: 0 0 16px; font-size: 12.5px; line-height: 1.7; color: var(--dim);
+  margin: 0 0 18px; font-size: 13px; line-height: 1.7; color: var(--muted);
 }
 
-.skill-list { display: flex; flex-direction: column; gap: 8px; }
+.skill-list {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px;
+}
 
 .skill-card {
-  display: block; width: 100%; text-align: left;
-  padding: 12px 14px; border-radius: var(--radius-lg);
-  background: rgba(255, 255, 255, .05); border: 1px solid var(--line);
-  color: inherit; font-family: inherit; cursor: pointer;
-  transition: background 130ms var(--ease), border-color 130ms var(--ease);
+  display: block; width: 100%; height: auto; text-align: left;
+  padding: 14px 15px 46px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--line);
+  color: inherit; font-family: inherit; font-weight: 400; cursor: pointer;
+  transition: background 140ms var(--ease), border-color 140ms var(--ease);
 }
-.skill-card:hover { background: rgba(255, 255, 255, .09); border-color: var(--line-strong); }
+.skill-card:hover { background: #1b1e22; border-color: var(--line-strong); }
 
 .skill-title {
-  font-size: 13px; font-weight: 600; color: var(--ink);
-  font-family: var(--mono); margin-bottom: 4px;
+  font-size: 14px; font-weight: 600; color: var(--ink); margin-bottom: 5px;
 }
-.skill-desc { font-size: 12.5px; line-height: 1.6; color: var(--muted); }
-.skill-when { margin-top: 5px; font-size: 11.5px; color: var(--dim); }
+.skill-desc { font-size: 12.5px; line-height: 1.6; color: var(--muted); white-space: normal; }
+.skill-when { margin-top: 5px; font-size: 11.5px; color: var(--dim); white-space: normal; line-height: 1.6; }
 
 .empty { padding: 28px 0; text-align: center; font-size: 13px; color: var(--dim); }
 
@@ -246,12 +249,12 @@ async function submitImport() {
 .skill-card-wrap { position: relative; }
 /* 「使用」：把这个技能挂到你要发的那条消息上（即梦那张卡上的按钮）。 */
 .skill-use {
-  position: absolute; right: 10px; bottom: 10px;
-  padding: 3px 12px; border-radius: var(--radius-sm);
-  border: 1px solid var(--line); background: rgba(255, 255, 255, .06);
-  color: var(--muted); font-size: 11.5px; font-family: inherit; cursor: pointer;
+  position: absolute; right: 12px; bottom: 12px;
+  height: 28px; padding: 0 12px; border-radius: var(--radius-md);
+  border: none; background: rgba(255, 255, 255, .07);
+  color: var(--muted); font-size: 12px; font-family: inherit; cursor: pointer;
 }
-.skill-use:hover { color: var(--ink); border-color: var(--line-strong); background: rgba(255, 255, 255, .1); }
+.skill-use:hover:not(:disabled) { color: #fff; background: var(--accent); }
 .skill-del {
   position: absolute; top: 10px; right: 10px;
   width: 24px; height: 24px; display: grid; place-items: center;

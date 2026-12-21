@@ -719,10 +719,10 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
 
 .cl-head {
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  padding: 10px 16px; flex: none;
+  padding: 14px clamp(16px, 2vw, 24px); flex: none;
   border-bottom: 1px solid var(--line);
 }
-.crumb { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 12.5px; }
+.crumb { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--muted); font-size: 13px; }
 .crumb :deep(svg) { width: 11px; height: 11px; flex: none; }
 .crumb-root { cursor: pointer; }
 .crumb-root:hover { color: var(--ink); }

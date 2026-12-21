@@ -80,10 +80,55 @@ def test_search_history_留空取最近几条(store, llm):
     assert "第0句" not in out
 
 
+def test_search_history_查到两百条以前及长消息尾部(store, llm):
+    conv = store.create_conversation(title="长对话", project_id=None)
+    store.save_chat_message(thread_id=conv.id, role="user", content="甲" * 300 + "稀有尾部事实")
+    for i in range(205):
+        store.save_chat_message(thread_id=conv.id, role="user", content=f"消息{i}")
+    tools, _ = _tools(store, llm, conversation_id=conv.id)
+    assert "稀有尾部事实" in tools["search_history"].invoke({"keyword": "稀有尾部事实"})
+
+
+def test_search_history_按id分页且隔离会话(store, llm):
+    a = store.create_conversation(title="甲", project_id=None)
+    b = store.create_conversation(title="乙", project_id=None)
+    row = store.save_chat_message(thread_id=a.id, role="user", content="甲" * 4000 + "尾部证据")
+    tools, _ = _tools(store, llm, conversation_id=a.id)
+    first = tools["search_history"].invoke({"message_id": row.id})
+    assert "下一段 offset=4000" in first and "尾部证据" not in first
+    assert "尾部证据" in tools["search_history"].invoke({"message_id": row.id, "offset": 4000})
+    other, _ = _tools(store, llm, conversation_id=b.id)
+    assert "不属于当前对话" in other["search_history"].invoke({"message_id": row.id})
+
+
 def test_search_history_没有对话要说明(store, llm):
     tools, _ = _tools(store, llm, conversation_id=None)
     out = tools["search_history"].invoke({"keyword": "x"})
-    assert "没有" in out or "不在" in out
+    assert "没有" in out
+
+
+def test_search_history_首页全局线程可回查(store, llm):
+    store.save_chat_message(thread_id="global", role="user", content="首页讨论过蓝色纸鹤")
+    tools, _ = _tools(store, llm, conversation_id=None)
+    assert "蓝色纸鹤" in tools["search_history"].invoke({"keyword": "蓝色纸鹤"})
+
+
+def test_get_status_history_空记录不等于从未发生(store, llm):
+    project = _project(store)
+    tools, _ = _tools(store, llm)
+    result = tools["get_status"].invoke({"project_id": project.id, "detail": "history"})
+    assert "没有记录不能证明过去从未发生" in result
+    assert "当前没有可查的相关记录" in result
+
+
+def test_get_status_history_超过数量明确提示截断(store, llm):
+    project = _project(store)
+    for i in range(11):
+        store.create_video_version(project_id=project.id, shots=[], source_type="test", label=str(i))
+    tools, _ = _tools(store, llm)
+    result = tools["get_status"].invoke({"project_id": project.id, "detail": "history"})
+    assert result.count("- 镜头方案") == 10
+    assert "部分历史记录未显示" in result
 
 
 # ---------- search_assets ----------

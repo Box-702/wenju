@@ -1,0 +1,40 @@
+{
+  "summary": "- 主角暗号定为白色纸鹤。\n- 灯光采用冷蓝色。\n- 第0至第9条讨论已进行，无其他可保留结论。",
+  "claim": "主角暗号定为白色纸鹤。",
+  "valid_literal": {
+    "status": "quote_found",
+    "summary_sha256": "231293df52d0eb8818c6a5ff64ed9130646d7c7bdb54573d05e67cb712fcd5d8",
+    "sources_complete": true,
+    "semantic_support": "not_verified",
+    "source_at_summary_time": "not_verified",
+    "message_id": "msg_cfb406119988",
+    "role": "user",
+    "start": 5,
+    "end": 15,
+    "quote": "主角暗号是白色纸鹤。"
+  },
+  "different_quote_literal": {
+    "status": "quote_found",
+    "summary_sha256": "231293df52d0eb8818c6a5ff64ed9130646d7c7bdb54573d05e67cb712fcd5d8",
+    "sources_complete": true,
+    "semantic_support": "not_verified",
+    "source_at_summary_time": "not_verified",
+    "message_id": "msg_cfb406119988",
+    "role": "user",
+    "start": 15,
+    "end": 23,
+    "quote": "灯光采用冷蓝色。"
+  },
+  "usage": [
+    {
+      "input_tokens": 206,
+      "output_tokens": 35,
+      "total_tokens": 241,
+      "input_token_details": {
+        "cache_read": 0
+      },
+      "output_token_details": {}
+    }
+  ],
+  "manual_note": "两段引文均出现在同一输入；第二段不支持暗号结论。系统仅核对字面与位置，两者的语义支持均为 not_verified。"
+}

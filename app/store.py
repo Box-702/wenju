@@ -28,7 +28,7 @@ from datetime import datetime, UTC
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import ForeignKey, LargeBinary, create_engine, desc
+from sqlalchemy import ForeignKey, Index, LargeBinary, create_engine, desc
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
@@ -295,6 +295,7 @@ class ChatMessage(Base):
     """
 
     __tablename__ = "chat_messages"
+    __table_args__ = (Index("ix_chat_messages_thread_created", "thread_id", "created_at"),)
 
     id: Mapped[str] = mapped_column(primary_key=True)
     thread_id: Mapped[str] = mapped_column(index=True)
@@ -687,6 +688,21 @@ class Store:
         self.session_factory = sessionmaker(bind=self.engine, expire_on_commit=False)
         Base.metadata.create_all(self.engine)
         self._ensure_columns()
+        # create_all 不会为已存在的表补新索引；老库也必须避免全量消息临时排序。
+        from sqlalchemy import inspect, text
+        from sqlalchemy.exc import OperationalError
+        indexes = inspect(self.engine).get_indexes("chat_messages")
+        if not any(index["name"] == "ix_chat_messages_thread_created" for index in indexes):
+            try:
+                with self.engine.begin() as conn:
+                    conn.execute(text("CREATE INDEX IF NOT EXISTS ix_chat_messages_thread_created "
+                                      "ON chat_messages (thread_id, created_at)"))
+            except OperationalError as exc:
+                # 只读旧库仍须可读；有写权限时下次启动再补索引。
+                message = str(exc).lower()
+                if "readonly" not in message and "read-only" not in message:
+                    raise
+                log.warning("只读数据库无法补历史索引，继续使用原索引")
 
     def _ensure_columns(self) -> None:
         """轻量迁移：给已存在的表补缺失列（如 milestone / notes / video 字段）。
@@ -1237,7 +1253,7 @@ class Store:
             s.commit()
             return int(n or 0)
 
-    def list_chat_messages(self, thread_id: str, limit: int = 200) -> list[ChatMessage]:
+    def list_chat_messages(self, thread_id: str, limit: int | None = 200) -> list[ChatMessage]:
         with self.session() as s:
             # 取「最新 limit 条」再按时间正序返回：长对话要保留的是最近上下文，
             # 而不是开头几条。
@@ -1249,6 +1265,11 @@ class Store:
                 .all()
             )
             return list(reversed(rows))
+
+    def get_chat_message(self, thread_id: str, message_id: str) -> ChatMessage | None:
+        """按会话和消息 ID 同时限定，避免跨会话读取。"""
+        with self.session() as s:
+            return s.query(ChatMessage).filter_by(thread_id=thread_id, id=message_id).first()
 
     # ---- ChatImage（对话上传的图片，字节入库）----
 
@@ -2045,6 +2066,41 @@ class Store:
                 .order_by(VideoJob.created_at.desc())
                 .all()
             )
+
+    def video_history_evidence(self, project_id: str, limit: int = 50, offset: int = 0) -> dict[str, Any]:
+        """列出现存记录；空记录或本地任务均不能证明历史上未发生远端提交。"""
+        limit = max(1, min(limit, 100))
+        offset = max(0, offset)
+        def timestamp(value: datetime) -> str:
+            return value.isoformat() if value.tzinfo is not None else value.isoformat() + "Z"
+        with self.session() as session:
+            approvals = (session.query(PendingApproval).filter_by(project_id=project_id)
+                         .order_by(PendingApproval.created_at.desc(), PendingApproval.id.desc()).offset(offset).limit(limit + 1).all())
+            versions = (session.query(VideoVersion).filter_by(project_id=project_id)
+                        .order_by(VideoVersion.created_at.desc(), VideoVersion.id.desc()).offset(offset).limit(limit + 1).all())
+            jobs = (session.query(VideoJob).filter_by(project_id=project_id)
+                    .order_by(VideoJob.created_at.desc(), VideoJob.id.desc()).offset(offset).limit(limit + 1).all())
+            return {
+                "history_complete": False,
+                "offset": offset, "limit": limit,
+                "next_offset": offset + limit if any(len(rows) > limit for rows in (approvals, versions, jobs)) else None,
+                "approvals": [{"id": row.id, "status": row.status,
+                    "kind": "production" if row.note == "production" and not row.version_id
+                            else "prompt" if row.version_id else "unknown",
+                    "version_id": row.version_id or None, "created_at": timestamp(row.created_at)}
+                    for row in approvals[:limit]],
+                "versions": [{"id": row.id, "episode": row.episode,
+                    "approved_shots": sum(1 for shot in (row.shots or []) if isinstance(shot, dict)
+                                          and shot.get("prompt_status") == "approved"),
+                    "created_at": timestamp(row.created_at)} for row in versions[:limit]],
+                "jobs": [{"id": row.id, "status": row.status, "version_id": row.version_id,
+                    "submission_evidence": "provider_id_recorded" if row.external_task_id
+                        else "submission_unknown" if row.status == "submission_unknown"
+                        else "local_record_only", "created_at": timestamp(row.created_at)}
+                    for row in jobs[:limit]],
+                "truncated": {"approvals": len(approvals) > limit,
+                              "versions": len(versions) > limit, "jobs": len(jobs) > limit},
+            }
 
     def recover_unknown_video_job(self, job_id: str, external_task_id: str) -> bool:
         """仅一次绑定用户核对的厂商任务号；并发恢复不能覆盖彼此。"""

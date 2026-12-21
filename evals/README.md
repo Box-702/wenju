@@ -266,3 +266,13 @@ python -m evals.skill_eval --ablate --repeat 3
 **为什么不把在线层直接塞进 GitHub Actions**：D-48 后模型配置只走本机 DB，D-68 规定
 在线层默认关闭，CI 上没有安全的凭据注入路径。当前策略是「本机跑、报告上传、用同一个
 `compare` 判定」（D-102）。等 CI 能安全注入凭据，再把 holdout + repeat 做成发布前 workflow。
+
+
+## 上下文事实基线
+
+`uv run python -m evals.context_baseline --budget-cny 2` 在内存 SQLite 中运行六个摘要后回答场景：明确事实、决定变更、尚未决定、引用中的注入指令、被否决的方案、无状态证据。仅支持设置库中的 DeepSeek Flash，默认最多 12 次对话模型调用；可加 `--repeat 2` 重复两轮，每完成一例写入进度报告，异常时保留已完成结果，调用失败或缺少用量时标记成本不完整；报告保存输入、摘要、回答、模型用量和成本折算，必须人工检查语义、额外断言和证据边界，不能只按关键词判通过。报告的 `manual_review` 初始为 pending。该评测不调用图片、视频或用户作品数据。
+
+
+## 摘要来源语义建议
+
+`uv run python -m evals.semantic_evidence --budget-cny 2 --repeat 2`（可用 `--cases` 指定逗号分隔的案例） 在隔离内存库测支持、反驳、信息不足、冲突、明确修改、相同时间和指令注入、长消息与超限降级等合成案例；相同时间直接降级，其余调用对话模型，记录用量、逐例保存报告并留待人工复核。建议不判断全部历史，也不是事实证明。

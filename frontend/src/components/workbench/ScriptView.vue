@@ -15,7 +15,10 @@
 import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import AppIcon from '../AppIcon.vue'
 import { api } from '../../api'
-import { store, notify, loadStoryPlan, loadViewer, toggleAgentPanel, exportVersion } from '../../stores/app'
+import {
+  store, notify, loadStoryPlan, loadViewer, toggleAgentPanel, exportVersion,
+  selectScriptVersion, setCtxOpen,
+} from '../../stores/app'
 
 // 历史修改已迁去左栏（即梦「脚本修改历史」形态，随剧本页联动）——这里只剩三步。
 const TABS = [
@@ -60,7 +63,23 @@ const episodeCount = computed(() => {
   return eps.size
 })
 const hasChatModel = computed(() => store.modelInfo?.available === true)
-const currentVersionId = computed(() => store.versions?.[0]?.id || '')
+const latestVersion = computed(() => store.versions?.[0] || null)
+const viewedVersion = computed(() =>
+  (store.versions || []).find((v) => v.id === store.viewerVersionId) || latestVersion.value)
+const viewingHistory = computed(() =>
+  !!store.viewerVersionId && !!latestVersion.value && store.viewerVersionId !== latestVersion.value.id)
+const currentVersionId = computed(() => store.viewerVersionId || latestVersion.value?.id || '')
+watch(() => store.viewerVersionId, (id) => {
+  // 点历史版本直接切到正文看内容；回到最新版本时不强行跳 tab。
+  if (id && latestVersion.value && id !== latestVersion.value.id) tab.value = 'text'
+})
+function fmtMinute(iso) {
+  if (!iso) return ''
+  const d = new Date(iso)
+  if (isNaN(d)) return ''
+  const p = (x) => String(x).padStart(2, '0')
+  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
 const exporting = ref('')
 async function downloadScript(fmt) {
   const id = currentVersionId.value
@@ -294,8 +313,18 @@ onBeforeUnmount(() => {
   <div class="script-view">
     <!-- 标题行 -->
     <div class="sv-head">
-      <h2 class="sv-title">剧本</h2>
-      <span class="sv-sub">{{ subtitle }}</span>
+      <div class="sv-title-row">
+        <h2 class="sv-title">剧本</h2>
+        <span class="sv-sub">{{ subtitle }}</span>
+        <button
+          class="sv-hist-btn ghost small" type="button"
+          :class="{ on: store.ctxOpen }"
+          :title="store.ctxOpen ? '收起脚本修改历史' : '展开脚本修改历史'"
+          @click="setCtxOpen(!store.ctxOpen)"
+        >
+          <AppIcon name="panel" /> {{ store.ctxOpen ? '收起历史' : '修改历史' }}
+        </button>
+      </div>
       <div class="sv-tabs seg-tabs">
         <button
           v-for="t in TABS" :key="t.key"
@@ -308,6 +337,17 @@ onBeforeUnmount(() => {
     </div>
 
     <div class="sv-body">
+      <!-- 正在查看历史版本：内容切到所选版本，明确标出与当前生效版本的区别 -->
+      <div v-if="viewingHistory && viewedVersion" class="history-banner" role="status">
+        <div class="hb-info">
+          <strong>正在查看历史版本 {{ String(viewedVersion.id).slice(-6) }}</strong>
+          <span>{{ viewedVersion.label || '未命名版本' }} · {{ fmtMinute(viewedVersion.created_at) }}</span>
+          <span class="hb-note">只读预览；设定/分集大纲仍是当前作品内容，正文显示这一版。</span>
+        </div>
+        <button class="ghost small" type="button" @click="selectScriptVersion(latestVersion.id)">
+          回到最新版本
+        </button>
+      </div>
       <!-- ============ 01 设定 ============ -->
       <template v-if="tab === 'settings'">
         <div v-if="!sp && !vsMeta" class="sv-empty">
@@ -524,8 +564,8 @@ onBeforeUnmount(() => {
                       @click="downloadScript('docx')">
                 {{ exporting === 'docx' ? '导出中…' : '下载 DOCX' }}
               </button>
-              <button class="primary small" @click="prepareAssets">下一步：生成资产</button>
-              <button class="ghost small" @click="goChat">去对话里改</button>
+              <button v-if="!viewingHistory" class="primary small" @click="prepareAssets">下一步：生成资产</button>
+              <button v-if="!viewingHistory" class="ghost small" @click="goChat">去对话里改</button>
             </div>
           </div>
           <div class="sp-page">
@@ -573,38 +613,54 @@ onBeforeUnmount(() => {
 .script-view {
   display: flex; flex-direction: column;
   min-height: 0; height: 100%; overflow: hidden;
-  background: var(--bg);
+  background: transparent;
 }
 
 /* ---- 标题行 ---- */
 .sv-head {
   flex: none;
-  padding: var(--space-4) var(--space-5) 0;
+  padding: 28px clamp(22px, 3vw, 36px) 0;
 }
+.sv-title-row { display: flex; align-items: center; gap: 0; min-width: 0; }
 .sv-title {
-  margin: 0; font-size: var(--fs-lg); font-weight: 600; color: var(--ink);
+  margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -.01em; color: var(--ink);
   display: inline;
 }
 .sv-sub {
-  margin-left: var(--space-3); font-size: var(--fs-xs); color: var(--muted);
+  margin-left: 12px; font-size: 13px; color: var(--muted);
 }
-.sv-tabs { margin-top: var(--space-3); }
+.sv-hist-btn { margin-left: auto; }
+.sv-hist-btn :deep(svg) { width: 13px; height: 13px; }
+.sv-hist-btn.on { color: var(--ink); background: var(--sel-bg); }
+.sv-tabs { margin-top: 16px; }
+
+/* ---- 历史版本预览条 ---- */
+.history-banner {
+  display: flex; align-items: center; gap: 12px;
+  margin-bottom: var(--space-4); padding: 10px 12px;
+  border: 1px solid var(--line); border-radius: var(--radius-md);
+  background: var(--surface-2);
+}
+.hb-info { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; min-width: 0; flex: 1; }
+.hb-info strong { font-size: var(--fs-sm); color: var(--ink); font-weight: 600; }
+.hb-info span { font-size: var(--fs-xs); color: var(--muted); }
+.hb-note { color: var(--dim) !important; }
 
 /* ---- 内容滚动区 ---- */
 .sv-body {
   flex: 1; min-height: 0; overflow-y: auto;
-  padding: var(--space-4) var(--space-5) var(--space-8);
+  padding: 16px clamp(22px, 3vw, 36px) 48px;
 }
 
 /* ---- 提示条 ---- */
 .tip-bar {
   display: flex; align-items: center; gap: var(--space-2);
-  background: var(--gold-soft); color: var(--ink);
-  border: 1px solid var(--gold); border-radius: var(--radius-md);
-  padding: var(--space-2) var(--space-3);
+  background: rgba(224, 168, 79, .08); color: var(--ink);
+  border: 1px solid rgba(224, 168, 79, .28); border-radius: var(--radius-md);
+  padding: 9px 12px;
   font-size: var(--fs-sm); margin-bottom: var(--space-4);
 }
-.tip-bar svg { width: 1em; height: 1em; color: var(--gold); flex: none; }
+.tip-bar svg { width: 1em; height: 1em; color: var(--warn); flex: none; }
 
 /* ---- 通用卡片 ---- */
 .card {
@@ -659,7 +715,7 @@ onBeforeUnmount(() => {
 .char-table { display: flex; flex-direction: column; }
 .char-row {
   display: grid;
-  grid-template-columns: 32px 90px 52px 1fr auto;
+  grid-template-columns: 32px 78px 92px 1fr auto;
   align-items: center; gap: var(--space-3);
   padding: var(--space-2) 0;
   border-bottom: 1px dashed var(--line);
@@ -675,9 +731,9 @@ onBeforeUnmount(() => {
 .avatar img { width: 100%; height: 100%; object-fit: cover; }
 .c-name { font-size: var(--fs-sm); font-weight: 600; color: var(--ink); }
 .c-role {
-  font-size: var(--fs-xs); color: var(--gold); text-align: center;
-  border: 1px solid var(--gold); border-radius: var(--radius-sm);
-  padding: 1px 6px;
+  font-size: var(--fs-xs); color: var(--accent); text-align: center;
+  background: var(--accent-soft); border: none; border-radius: 5px;
+  padding: 2px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .c-bio {
   font-size: var(--fs-sm); color: var(--muted); line-height: 1.5;

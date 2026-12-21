@@ -38,6 +38,115 @@ def _import_project(client, sample_text):
     return resp.json()
 
 
+def test_summary_evidence_checks_literals_and_conversation_isolation(client, store):
+    first = store.create_conversation(project_id=None, title="甲")
+    other = store.create_conversation(project_id=None, title="乙")
+    msg = store.save_chat_message(thread_id=first.id, role="user", content="甲" * 4200 + "主角暗号是白色纸鹤。")
+    foreign = store.save_chat_message(thread_id=other.id, role="user", content="主角暗号是白色纸鹤。")
+    store.set_conversation_summary(first.id, {"summary": "- 暗号是白色纸鹤。", "source_message_ids": [msg.id, foreign.id], "sources_complete": True})
+    url = f"/api/conversations/{first.id}/summary-evidence"
+    snapshot = client.get(url).json()
+    payload = {"summary_sha256": snapshot["summary_sha256"], "claim": "暗号是白色纸鹤。", "message_id": msg.id, "quote": "主角暗号是白色纸鹤。"}
+    verified = client.post(url, json=payload).json()
+    assert verified["status"] == "quote_found" and verified["start"] == 4200
+    assert verified["claim"] == payload["claim"]
+    assert verified["semantic_support"] == "not_verified"
+    assert verified["source_at_summary_time"] == "not_verified"
+    assert client.post(url, json={**payload, "message_id": foreign.id}).json()["status"] == "source_unavailable"
+    assert client.post(url, json={**payload, "message_id": "msg_forged"}).json()["status"] == "source_not_in_candidates"
+    assert client.post(url, json={**payload, "claim": "伪造事实"}).json()["status"] == "claim_not_in_summary"
+    assert client.post(url, json={**payload, "quote": "不在原文中"}).json()["status"] == "quote_not_found"
+    assert client.post(url, json={**payload, "quote": "    "}).json()["status"] == "invalid_quote"
+    unrelated = client.post(url, json={**payload, "quote": "甲甲甲甲"}).json()
+    assert unrelated["status"] == "quote_found" and unrelated["semantic_support"] == "not_verified"
+    store.set_conversation_summary(first.id, {"summary": "- 新摘要", "source_message_ids": [msg.id], "sources_complete": True})
+    assert client.post(url, json=payload).json()["status"] == "summary_changed"
+
+
+def test_summary_evidence_legacy_sources_are_unknown(client, store):
+    conv = store.create_conversation(project_id=None, title="旧会话")
+    store.set_conversation_summary(conv.id, {"summary": "- 旧摘要"})
+    url = f"/api/conversations/{conv.id}/summary-evidence"
+    result = client.get(url).json()
+    assert not result["sources_complete"] and result["source_message_ids"] == []
+    check = client.post(url, json={"summary_sha256": result["summary_sha256"], "claim": "旧摘要", "message_id": "msg_unknown", "quote": "一段旧原文"}).json()
+    assert check["status"] == "source_not_in_candidates" and not check["sources_complete"]
+
+
+def test_summary_evidence_detects_source_content_changes(client, store):
+    from app.memory import _summary_state
+    from app.store import ChatMessage
+    conv = store.create_conversation(project_id=None, title="来源变化")
+    msg = store.save_chat_message(thread_id=conv.id, role="user", content="主角暗号是白色纸鹤。")
+    store.set_conversation_summary(conv.id, _summary_state({}, "- 暗号白色纸鹤", [msg]))
+    url = f"/api/conversations/{conv.id}/summary-evidence"
+    snap = client.get(url).json()
+    payload = {"summary_sha256": snap["summary_sha256"], "claim": "暗号白色纸鹤", "message_id": msg.id, "quote": "白色纸鹤"}
+    result = client.post(url, json=payload).json()
+    assert result["status"] == "quote_found" and result["source_at_summary_time"] == "content_matches_recorded_hash"
+    assert result["role_at_summary_time"] == "matches_recorded_role"
+    with store.session() as session:
+        session.get(ChatMessage, msg.id).content = "后来追加，白色纸鹤仍在。"
+        session.commit()
+    result = client.post(url, json=payload).json()
+    assert result["status"] == "source_changed" and result["source_at_summary_time"] == "changed"
+    with store.session() as session:
+        row = session.get(ChatMessage, msg.id)
+        row.content = msg.content
+        row.role = "assistant"
+        session.commit()
+    result = client.post(url, json=payload).json()
+    assert result["status"] == "source_changed" and result["role_at_summary_time"] == "changed"
+
+
+def test_summary_evidence_review_api_returns_model_suggestion(client, store, monkeypatch):
+    from types import SimpleNamespace
+    from app.memory import _summary_state
+    class Model:
+        def bind(self, **_kwargs):
+            return self
+        def invoke(self, _messages):
+            return SimpleNamespace(content='{"verdict":"supports","reason":"原文明确。"}', usage_metadata=None)
+    monkeypatch.setattr(api_mod.deps, "llm", lambda: SimpleNamespace(available=True, chat=Model))
+    conv = store.create_conversation(project_id=None, title="复核")
+    msg = store.save_chat_message(thread_id=conv.id, role="user", content="暗号是白色纸鹤。")
+    store.set_conversation_summary(conv.id, _summary_state({}, "- 暗号是白色纸鹤。", [msg]))
+    url = f"/api/conversations/{conv.id}/summary-evidence"
+    digest = client.get(url).json()["summary_sha256"]
+    response = client.post(url + "/review", json={"summary_sha256": digest, "claim": "暗号是白色纸鹤。", "evidence": [{"message_id": msg.id, "quote": "白色纸鹤"}]})
+    assert response.status_code == 200 and response.json()["status"] == "model_suggestion"
+    assert response.json()["is_verified_fact"] is False
+
+
+def test_video_history_evidence_distinguishes_current_records_and_uncertainty(client, store):
+    project = store.create_project(title="证据甲", adaptation_type="short_drama", language="zh-CN", raw_text="原文")
+    other = store.create_project(title="证据乙", adaptation_type="short_drama", language="zh-CN", raw_text="原文")
+    version = store.create_video_version(project_id=project.id, shots=[{"id": "shot_a", "prompt_status": "approved"}], source_type="test", episode=1)
+    prod = store.create_pending_approval(project_id=project.id, conversation_id="a", version_id="", shot_ids=[], note="production")
+    prompt = store.create_pending_approval(project_id=project.id, conversation_id="b", version_id=version.id, shot_ids=["shot_a"])
+    store.resolve_pending_approval(prod.id, "confirmed")
+    store.resolve_pending_approval(prompt.id, "confirmed")
+    job = store.create_video_job(project_id=project.id, shot_id="shot_a", provider="test", model="test", prompt="x")
+    store.update_video_job(job.id, status="submission_unknown")
+    queued = store.create_video_job(project_id=project.id, shot_id="shot_b", provider="test", model="test", prompt="x")
+    store.update_video_job(queued.id, status="queued", external_task_id="provider-task")
+    store.create_video_job(project_id=other.id, shot_id="foreign", provider="test", model="test", prompt="x")
+    response = client.get(f"/api/projects/{project.id}/video/history-evidence")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["history_complete"] is False
+    assert {row["kind"] for row in data["approvals"]} == {"production", "prompt"}
+    assert data["versions"][0]["approved_shots"] == 1
+    assert {row["submission_evidence"] for row in data["jobs"]} == {"submission_unknown", "provider_id_recorded"}
+    page1 = client.get(f"/api/projects/{project.id}/video/history-evidence?limit=1").json()
+    page2 = client.get(f"/api/projects/{project.id}/video/history-evidence?limit=1&offset=1").json()
+    assert page1["next_offset"] == 1 and page2["next_offset"] is None
+    assert {page1["jobs"][0]["id"], page2["jobs"][0]["id"]} == {job.id, queued.id}
+    empty = client.get(f"/api/projects/{other.id}/video/history-evidence").json()
+    assert not empty["approvals"] and empty["history_complete"] is False
+    assert client.get("/api/projects/missing/video/history-evidence").status_code == 404
+
+
 def test_import_project_and_list(client, sample_text):
     data = _import_project(client, sample_text)
     assert data["title"] == "雨夜"
@@ -226,6 +335,72 @@ def test_tasks_endpoint_degrades_without_db(monkeypatch):
     assert resp.status_code == 200
     assert resp.json() == []
 
+
+
+def test_choice_confirmation_schedules_agent_continuation(client, store, sample_text, monkeypatch):
+    """确认卡拍板成功后自动排下一轮；重复确认/未选完不排。"""
+    data = _import_project(client, sample_text)
+    pid = data["id"]
+    conv = store.ensure_default_conversation(pid)
+    questions = [{
+        "question": "改编重点放在哪条线？", "multi": False,
+        "options": [
+            {"id": "q1o1", "label": "替身悬疑线", "desc": "", "recommended": True},
+            {"id": "q1o2", "label": "家庭情感线", "desc": "", "recommended": False},
+        ],
+    }]
+    choice = store.create_pending_choice(
+        project_id=pid, conversation_id=conv.id, title="改编方向", questions=questions,
+    )
+    submitted = []
+
+    class FakeQueue:
+        def submit(self, turn, **_kwargs):
+            submitted.append(turn)
+            return {"id": turn.id}
+
+    monkeypatch.setattr(api_mod.deps, "chat_turn_queue", lambda: FakeQueue())
+    meta = {
+        "intent": "confirm_options", "choice_id": choice.id,
+        "choices": [{"question": "改编重点放在哪条线？", "option_ids": ["q1o1"]}],
+        "note": "",
+    }
+    body = {"project_id": pid, "conversation_id": conv.id, "message": "", "meta": meta}
+    resp = client.post("/api/chat", json=body)
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
+    assert payload.get("choice_confirmed") is True
+    assert "已确认" in payload["reply"]
+    assert len(submitted) == 1
+    turn = submitted[0]
+    assert turn.thread == conv.id and turn.conversation_id == conv.id
+    assert turn.project_id == pid
+    assert "确认卡" in turn.message and "继续" in turn.message
+
+    again = client.post("/api/chat", json=body)
+    assert again.status_code == 200
+    assert not again.json().get("choice_confirmed")
+    assert "已经确认过" in again.json()["reply"]
+    assert len(submitted) == 1, "重复提交同一张卡不能重复排下一轮"
+
+    # 单选题没选完：fail-closed，不排下一轮
+    card = store.create_pending_choice(
+        project_id=pid, conversation_id=conv.id, title="生成方向",
+        questions=questions + [{
+            "question": "先出哪一集？", "multi": False,
+            "options": [{"id": "q2o1", "label": "第 1 集", "desc": "", "recommended": True},
+                        {"id": "q2o2", "label": "第 2 集", "desc": "", "recommended": False}],
+        }],
+    )
+    partial = client.post("/api/chat", json={
+        "project_id": pid, "conversation_id": conv.id, "message": "",
+        "meta": {"intent": "confirm_options", "choice_id": card.id,
+                 "choices": [{"question": "改编重点放在哪条线？", "option_ids": ["q1o1"]}]},
+    })
+    assert partial.status_code == 200
+    assert not partial.json().get("choice_confirmed")
+    assert len(submitted) == 1
+    assert store.get_pending_choice(card.id).status == "pending"
 
 def test_chat_stream_emits_done_frame(client, sample_text):
     data = _import_project(client, sample_text)
@@ -595,3 +770,27 @@ def test_create_video_version_accepts_episode(client, store, sample_text):
     assert created.status_code == 200, created.text
     version = store.get_video_version(created.json()["id"])
     assert version is not None and version.episode == 2
+
+def test_version_display_note_hides_generation_internals():
+    from app.api.common import human_version_note
+    from types import SimpleNamespace
+
+    v = SimpleNamespace(
+        source_type="generation", label="按提案扩写（1 集）",
+        notes="生成模式：plan；故事提案：{'episodes': 1, 'events': 12}；台词语言：mixed",
+    )
+    note = human_version_note(v)
+    assert note == "按已确认的分集提案扩写；台词：白话为主，保留古味"
+    for bad in ("生成模式", "plan", "episodes", "mixed", "故事提案"):
+        assert bad not in note
+    fallback = human_version_note(SimpleNamespace(
+        source_type="generation", label="初始生成", notes="生成模式：local-fallback"))
+    assert fallback == "按原文生成初稿" and "local-fallback" not in fallback
+    edited = human_version_note(SimpleNamespace(
+        source_type="manual_edit", label="手动编辑",
+        notes="基于 ver_abc 手动编辑（2 项改动）"))
+    assert edited == "手动修改了 2 处"
+    adapted = human_version_note(SimpleNamespace(
+        source_type="agent_adaptation", label="改编",
+        notes="用户需求：对白再口语一点（应用 2 项）"))
+    assert adapted == "按你的要求「对白再口语一点」修改（2 处）"

@@ -150,22 +150,23 @@ function useTemplate(t) {
   min-height: var(--tap);
   padding: 0 var(--space-5);
   border-radius: var(--radius-md);
+  background: var(--accent); color: #fff;
   font-size: var(--fs-md);
-  font-weight: 650;
+  font-weight: 500;
 }
+.primary-action:hover:not(:disabled) { background: var(--accent-hover); }
 .secondary-action {
   min-height: var(--tap);
   padding: 0 var(--space-4);
-  background: transparent;
-  border: 1px solid var(--line-strong);
-  color: var(--muted);
+  background: rgba(255, 255, 255, .06);
+  border: none;
+  color: var(--ink);
   border-radius: var(--radius-md);
   font-size: var(--fs-md);
-  font-weight: 550;
+  font-weight: 500;
 }
 .secondary-action:hover:not(:disabled) {
-  background: transparent; color: var(--ink);
-  border-color: color-mix(in oklch, var(--gold) 45%, var(--line-strong));
+  background: rgba(255, 255, 255, .11); color: var(--ink);
 }
 
 /* 示例模板：安静的横向 chips，填入输入框 */

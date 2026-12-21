@@ -132,52 +132,51 @@ function fmtRel(iso) {
 .agent-panel {
   display: flex; flex-direction: column;
   height: 100%; min-width: 0; min-height: 0;
-  background: var(--bg);
+  background: #121417;
   border-left: 1px solid var(--line);
 }
 .ap-head {
   position: relative; z-index: 20;
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
-  padding: 7px 8px 7px 10px;
+  min-height: 48px; padding: 0 8px 0 14px;
   border-bottom: 1px solid var(--line);
-  background: var(--surface);
+  background: #121417;
   flex: none;
 }
 .ap-project {
-  display: inline-flex; align-items: center; gap: 6px;
-  min-width: 0; padding: 4px 8px; border-radius: var(--radius-sm);
-  border: 1px solid transparent; background: transparent;
-  color: var(--ink); font-size: 12.5px; font-weight: 600; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 7px;
+  min-width: 0; padding: 6px 8px; border-radius: var(--radius-md);
+  border: none; background: transparent; height: 32px;
+  color: var(--ink); font-size: 13px; font-weight: 600; cursor: pointer;
 }
-.ap-project:hover { border-color: var(--line); background: var(--surface-2); }
-.ap-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--gold); flex: none; }
-.ap-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 120px; }
-.ap-project :deep(svg) { width: 11px; height: 11px; color: var(--muted); flex: none; }
+.ap-project:hover:not(:disabled) { background: rgba(255, 255, 255, .06); }
+.ap-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); flex: none; }
+.ap-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 130px; }
+.ap-project :deep(svg) { width: 11px; height: 11px; color: var(--dim); flex: none; }
 
-.ap-tools { display: flex; align-items: center; gap: 2px; flex: none; }
+.ap-tools { display: flex; align-items: center; gap: 1px; flex: none; }
 .ap-btn {
   display: inline-flex; align-items: center; gap: 5px;
-  height: 28px; padding: 0 7px; border-radius: var(--radius-sm);
-  border: 1px solid transparent; background: transparent;
+  height: 30px; padding: 0 8px; border-radius: var(--radius-md);
+  border: none; background: transparent;
   color: var(--muted); font-size: 12px; cursor: pointer;
-  transition: color 130ms var(--ease), background 130ms var(--ease), border-color 130ms var(--ease);
+  transition: color 140ms var(--ease), background 140ms var(--ease);
 }
-.ap-btn :deep(svg) { width: 14px; height: 14px; flex: none; }
-.ap-btn:hover { color: var(--ink); background: var(--surface-2); }
-/* 选中态语言（白条亮字，同 IconRail）：白 8% 底 + 图标转纯白 */
+.ap-btn :deep(svg) { width: 15px; height: 15px; flex: none; }
+.ap-btn:hover { color: var(--ink); background: rgba(255, 255, 255, .07); }
 .ap-btn.on { color: var(--ink); background: var(--sel-bg); }
-.ap-btn.on :deep(svg) { color: var(--ink); }
+.ap-btn.on :deep(svg) { color: var(--accent); }
 .ap-conv-wrap { position: relative; }
 .ap-conv-cur {
-  max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  max-width: 96px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
 /* 会话浮层 */
 .ap-pop {
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 40;
-  width: 240px; display: flex; flex-direction: column;
-  border: 1px solid var(--line-strong); border-radius: var(--radius-md);
-  background: var(--surface); box-shadow: var(--shadow-3); overflow: hidden;
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 40;
+  width: 250px; display: flex; flex-direction: column;
+  border: 1px solid var(--line-strong); border-radius: var(--radius-lg);
+  background: var(--panel-solid); box-shadow: var(--shadow-3); overflow: hidden;
 }
 .ap-pop-title {
   margin: 0; padding: 8px 12px; font-size: 11px; letter-spacing: .04em;
@@ -215,13 +214,10 @@ function fmtRel(iso) {
 .pop-enter-active, .pop-leave-active { transition: opacity 140ms var(--ease), transform 140ms var(--ease); }
 .pop-enter-from, .pop-leave-to { opacity: 0; transform: translateY(-4px); }
 
-.ap-body {
-  flex: 1; min-height: 0;
-  display: flex; flex-direction: column;
-}
 /* 面板比主栏窄：对话列不再居中限宽，贴边排布；内边距收紧 */
-.ap-body :deep(.thread) { padding: 16px 12px 8px; }
+.ap-body { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #121417; }
+.ap-body :deep(.thread) { padding: 18px 14px 10px; }
 .ap-body :deep(.thread-inner) { max-width: none; }
-.ap-body :deep(.composer) { padding: 8px 12px 14px; }
-.ap-body :deep(.composer > :deep(.cc)) { max-width: none; }
+.ap-body :deep(.composer) { padding: 4px 10px 12px; }
+.ap-body :deep(.composer > .cc) { max-width: none; }
 </style>

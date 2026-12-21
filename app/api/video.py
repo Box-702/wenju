@@ -14,7 +14,7 @@ import json
 import logging
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -418,6 +418,13 @@ def create_video_version(project_id: str, payload: VideoVersionCreate) -> dict[s
         episode=payload.episode,
     )
     return {"id": v.id, "project_id": project_id, "created_at": v.created_at.isoformat()}
+
+
+@router.get("/projects/{project_id}/video/history-evidence")
+def video_history_evidence(project_id: str, limit: int = Query(50, ge=1, le=100),
+                           offset: int = Query(0, ge=0)) -> dict[str, object]:
+    common.get_project(project_id)
+    return deps.store().video_history_evidence(project_id, limit=limit, offset=offset)
 
 
 @router.get("/projects/{project_id}/video-versions")

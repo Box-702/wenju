@@ -444,10 +444,13 @@ def test_工具链_提案落库_确认后生成按集扩写(store, sample_text):
     r = tools["confirm_story_plan"].invoke({"project_id": pid})
     assert "提案已确认" in r
     assert store.get_project(pid).story_plan["status"] == "confirmed"
-    tools["generate_script"].invoke({"project_id": pid})
+    again = tools["confirm_story_plan"].invoke({"project_id": pid})
+    assert "已经是确认状态" in again and "3 集" in again and "没有改动" in again
+    gen = tools["generate_script"].invoke({"project_id": pid})
+    assert "按 3 集提案扩写" in gen
     v2 = store.latest_version(store.get_project(pid))
     assert v2.label == "按提案扩写（3 集）"
-    assert "故事提案" in (v2.notes or "")
+    assert "按已确认的分集提案扩写" in (v2.notes or "")
 
 
 def test_工具层_没有提案时确认与生成都不炸(store, sample_text):

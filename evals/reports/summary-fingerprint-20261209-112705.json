@@ -1,0 +1,29 @@
+{
+  "summary": "- 已决定：主角暗号是白色纸鹤。",
+  "claim": "已决定：主角暗号是白色纸鹤。",
+  "evidence": {
+    "status": "quote_found",
+    "summary_sha256": "7eccfc74cd62303f83bfe98489b4764419796b5bf7fc722e91e08bde96e667c4",
+    "claim": "已决定：主角暗号是白色纸鹤。",
+    "sources_complete": true,
+    "semantic_support": "not_verified",
+    "source_at_summary_time": "content_matches_recorded_hash",
+    "role_at_summary_time": "matches_recorded_role",
+    "message_id": "msg_e1a65b28f6ad",
+    "role": "user",
+    "start": 5,
+    "end": 15,
+    "quote": "主角暗号是白色纸鹤。"
+  },
+  "usage": [
+    {
+      "input_tokens": 181,
+      "output_tokens": 13,
+      "total_tokens": 194,
+      "input_token_details": {
+        "cache_read": 0
+      },
+      "output_token_details": {}
+    }
+  ]
+}

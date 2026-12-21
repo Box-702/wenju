@@ -91,6 +91,7 @@ def test_confirm_choice_happy_path(store, llm):
         "note": "第一集优先",
     })
     assert res is not None and "已确认" in res["reply"]
+    assert res.get("choice_confirmed") is True, "确认成功要给出可续跑的明确信号"
     assert "替身悬疑线" in res["reply"], "回复要拼出所选 label（下一轮 Agent 读历史用）"
     assert "第 1 集、第 2 集" in res["reply"]
     assert "第一集优先" in res["reply"], "用户备注要带进对话上下文"
@@ -112,6 +113,7 @@ def test_confirm_choice_fail_closed(store, llm):
         "choices": [{"question": "先出哪几集？", "option_ids": ["q2o1"]}],
     })
     assert "补选" in res["reply"]
+    assert not res.get("choice_confirmed")
     assert store.get_pending_choice(card["choice_id"]).status == "pending"
 
 
@@ -127,6 +129,7 @@ def test_confirm_choice_idempotent_and_missing(store, llm):
     # 再提交一次同一张卡：幂等，不再改状态
     res = _handle_choice_confirm(store, conversation_id="", meta=full)
     assert "已经确认过" in res["reply"]
+    assert not res.get("choice_confirmed")
     assert store.get_pending_choice(card["choice_id"]).status == "confirmed"
     # 不存在的卡
     res = _handle_choice_confirm(store, conversation_id="", meta={

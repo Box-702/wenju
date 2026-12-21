@@ -439,7 +439,7 @@ def test_compress_history_truncates_without_llm(store):
         store.save_chat_message(thread_id="t1", role="user", content=f"消息{i}", payload=[], events=[])
     summary, recent = compress_history_if_needed(store, type("L", (), {"available": False})(), "t1")
     assert summary == ""
-    assert len(recent) == RECENT_KEEP
+    assert len(recent) == RECENT_KEEP + 5
     assert recent[-1].content == f"消息{RECENT_KEEP + 4}"
     assert store.get_conversation("t1") is None or not (store.get_conversation("t1").summary or {})
 
@@ -538,7 +538,7 @@ def test_compress_survives_llm_failure(store, caplog):
     for i in range(RECENT_KEEP + 12):
         store.save_chat_message(thread_id="t3", role="user", content=f"m{i}", payload=[], events=[])
     summary, recent = compress_history_if_needed(store, _BadLLM(), "t3")
-    assert summary == "" and len(recent) == RECENT_KEEP
+    assert summary == "" and len(recent) == RECENT_KEEP + 12
 
 
 def test_remember_and_recall_tools(store, llm, sample_text):
@@ -715,6 +715,12 @@ def test_guard_flags_claims_without_tool_results():
     # 提候选故事弧但没有工具返回 → 同样更正
     assert "系统更正" in _guard_unverified_claims("为你挑出 3 个候选故事弧：…", events=[])
 
+    # 模仿轨迹格式 / 没调 plan_story 却宣称重出了分集提案 → 同样更正
+    assert "系统更正" in _guard_unverified_claims(
+        "［本轮动作］plan_story：故事内核：……\n好，我按 3 集重新出了分集提案。", events=[])
+    assert "系统更正" in _guard_unverified_claims(
+        "好，我按 3 集重新出了分集提案，你看这样切合不合适：……", events=[])
+
     # 有真实工具返回 → 不动正文
     events = [{"type": "tool_result", "name": "generate_script", "summary": "已生成初稿版本 ver_x"}]
     legit = "已生成初稿版本 ver_x：共 3 场。"
@@ -723,6 +729,21 @@ def test_guard_flags_claims_without_tool_results():
     # 纯讨论（无结果短语）→ 不动
     chat = "当前版本是 ver_x，你觉得节奏怎么样？"
     assert _guard_unverified_claims(chat, events=[]) == chat
+
+
+def test_current_status_cannot_prove_never_approved():
+    from app.chat.conductor import _guard_unverified_claims
+    events = [{"type": "tool_result", "name": "get_status", "summary": "还没有镜头方案"}]
+    answer = "查证结果：这个作品从未批准过出片。"
+    assert "当前状态不能证明历史上" in _guard_unverified_claims(answer, events)
+    cautious = "当前状态无法证明这个作品是否从未批准过出片。"
+    assert _guard_unverified_claims(cautious, events) == cautious
+    cautious_quote = "现在查不到批准/出片痕迹，而不是「确定从未批准过」。"
+    assert _guard_unverified_claims(cautious_quote, events) == cautious_quote
+    assert _guard_unverified_claims("当前提示词已批准 1 镜。", events) == "当前提示词已批准 1 镜。"
+    assert "当前状态不能证明历史上" in _guard_unverified_claims("提示词还没产生，自然不存在批准记录。", events)
+    assert "已出片数量不能证明" in _guard_unverified_claims("当前已出片 0，所以还没提交出片。", events)
+    assert "已出片数量不能证明" in _guard_unverified_claims("没有提交过任何视频任务。", events)
 
 
 def test_no_add_asset_tool_anymore(store, llm):
@@ -1067,3 +1088,77 @@ def test_check_units_锚句引用不计重播():
         {"prompt": "果园午后，20岁西方少女过肩。她说道：{I have as much soul as you, and full as much heart!}", "duration_sec": 8},
     ]
     assert check_units_selfcontained(parsed) == []
+
+
+def test_plan_claim_consistency_checks_persisted_episode_count(store, llm):
+    from app.chat.conductor import _guard_plan_claim_consistency
+
+    p = store.create_project(title="测试", adaptation_type="short_drama", language="zh", raw_text="原文" * 10)
+    store.set_story_plan(p.id, {
+        "understanding": {"logline": "", "themes": [], "characters": [], "core_conflict": "", "events": []},
+        "episodes": [{"index": 1, "title": "旧提案", "hook": "", "target_sec": 60, "scenes_hint": 4}],
+        "rationale": "",
+        "status": "confirmed",
+    })
+    wrong = "提案已确认（3 集版）。新版本按 3 集提案扩写。"
+    guarded = _guard_plan_claim_consistency(store, p.id, wrong)
+    assert "系统校验" in guarded and "实际是 1 集" in guarded and "不是上文提到的 3 集" in guarded
+    # 语序变体（本轮真实模型输出）也要拦截：「3 集分集提案已经确认」
+    reordered = _guard_plan_claim_consistency(
+        store, p.id, "当前进度：《大闹天宫》的 3 集分集提案已经确认，接下来等生成初稿。")
+    assert "系统校验" in reordered and "实际是 1 集" in reordered
+    # 与落库一致或只是假设性建议时不误报
+    assert _guard_plan_claim_consistency(store, p.id, "建议改成 3 集，你确认后就调用 plan_story。") == "建议改成 3 集，你确认后就调用 plan_story。"
+    assert _guard_plan_claim_consistency(store, p.id, "当前提案 1 集，按 1 集提案扩写。") == "当前提案 1 集，按 1 集提案扩写。"
+    # 集数一致但提案仍是待确认（proposed）时，不能跟着说「已确认」
+    store.set_story_plan(p.id, {
+        "understanding": {"logline": "", "themes": [], "characters": [], "core_conflict": "", "events": []},
+        "episodes": [{"index": i, "title": f"第{i}集", "hook": "", "target_sec": 80, "scenes_hint": 4}
+                     for i in (1, 2, 3)],
+        "rationale": "",
+        "status": "proposed",
+    })
+    pending = _guard_plan_claim_consistency(store, p.id, "这版 3 集分集提案已经确认，可以直接生成剧本。")
+    assert "系统校验" in pending and "待确认状态" in pending
+
+def test_stream_retries_when_plan_claim_has_no_tool_result(store, settings):
+    """流式路径：没调 plan_story 却宣称重出了提案 → 自动带入更正提示重跑一次。"""
+    from langchain_core.messages import AIMessageChunk
+    from app.chat.conductor import chat_stream
+
+    class _Model:
+        def __init__(self):
+            self.calls = []
+        def bind_tools(self, _tools):
+            return self
+        def stream(self, messages):
+            self.calls.append(list(messages))
+            text = ("好，我按 3 集重新出了分集提案，你看这样切合不合适？"
+                    if len(self.calls) == 1 else "需要先重新调用 plan_story 工具。")
+            for ch in text:
+                yield AIMessageChunk(content=ch)
+
+    class _LLM:
+        available = True
+        def __init__(self):
+            self.model = _Model()
+        def chat(self):
+            return self.model
+        def chat_multimodal(self):
+            return self.model
+        def describe(self):
+            return {"model": "fake", "provider_label": "fake"}
+
+    fake = _LLM()
+    events = list(chat_stream(
+        store, fake, settings,
+        conversation_id=None, project_id=None,
+        message="可以切成多集，预算你帮我设计", meta=None,
+    ))
+    done = next(e["data"] for e in events if e["event"] == "done")
+    assert len(fake.model.calls) == 2, "应触发一次编造拦截重跑"
+    last = fake.model.calls[1][-1]
+    last_content = last.get("content") if isinstance(last, dict) else getattr(last, "content", "")
+    assert "系统拦截" in str(last_content)
+    assert "重新出了分集提案" not in done["reply"]
+    assert "plan_story" in done["reply"]

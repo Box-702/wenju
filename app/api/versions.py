@@ -30,7 +30,28 @@ def get_version(version_id: str) -> dict[str, Any]:
     v = deps.store().get_version(version_id)
     if not v:
         raise HTTPException(404, "版本不存在")
-    return common.version_dict(v, with_content=True)
+    data = common.version_dict(v, with_content=True)
+    data["event_coverage"] = _event_coverage_for(v)
+    return data
+
+
+def _event_coverage_for(version: Any) -> dict[str, list[str]]:
+    """当前查看版本对故事提案事件的覆盖映射。
+
+    新版本读场景的 event_ids；老版本没有该字段，走 story_plan.event_coverage
+    的同集文本匹配兜底——不再让前端用字符串包含猜。
+    """
+    project = deps.store().get_project(version.project_id)
+    raw = getattr(project, "story_plan", None) if project else None
+    if not isinstance(raw, dict) or not (raw.get("understanding") or {}).get("events"):
+        return {}
+    try:
+        from ..pipeline.story_plan import StoryPlan, event_coverage
+
+        plan = StoryPlan.model_validate(raw)
+        return event_coverage(plan.understanding.events, version.script.scenes)
+    except Exception:  # noqa: BLE001
+        return {}
 
 
 @router.post("/versions/{version_id}/milestone")

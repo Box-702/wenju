@@ -2980,6 +2980,13 @@ ruff 绿了之后，「跑测试」又红：`ModuleNotFoundError: No module name
 - **解法**：正则补「N 集…提案…已经/已确认」语序；对账同时检查 `status`：任何肯定句宣称已确认但库里不是 `confirmed` 时追加系统校验（「仍是待确认状态，并没有确认生效」），待确认/集数不一致都拦截；假设性建议不误报。
 - **涉及文件**：`app/chat/conductor.py` · `tests/test_chat.py`。
 
+### 5.170 事件底线大面积误报「未落剧本」（2026-12-21）
+
+- **症状**：《大闹天宫·二郎神》现行版本 14 件事件里 12 件显示「未落剧本」，只有 `ev_011` / `ev_012` 显示「拍到了」；实际逐场核对，14 件事件都有对应画面/台词（仅 `ev_014` 的「押回天庭」半句没写进结尾）。
+- **根因**：剧本页 `ScriptView.vue` 用「事件文本最长连续片段原样出现在节拍文本里」做判据（`longestFragment` + `includes`）；剧本按提案扩写必然改写用词，字符串包含大面积失效。剧本医生 `_check_events` 有同一套最长片段探针，也会误报事件写丢。
+- **解法**：`Scene` 增加 `event_ids`（模型在场景阶段认领本场承载的 `ev_NNN`，`generate_from_plan` 合并后过滤无效编号并按同集文本二元组覆盖率兜底补认领）；新增 `story_plan.event_coverage()` 统一判定（优先 `event_ids`，老版本无该字段时按同集场景文本二元组覆盖率 ≥0.32 兜底）；`GET /versions/{id}` 返回 `event_coverage`，前端改读该映射，不再在前端拼字符串猜；剧本医生复用同一判定。当前版本无需重新生成即可正确显示 14/14。
+- **涉及文件**：`app/domain.py` · `app/pipeline/generation.py` · `app/pipeline/story_plan.py` · `app/crew/script_doctor.py` · `app/api/versions.py` · `frontend/src/stores/app.js` · `frontend/src/components/workbench/ScriptView.vue` · `tests/test_story_plan.py` · `tests/test_script_doctor.py` · `tests/test_api.py`。
+
 ## 六、排查手册（症状 → 先查什么）
 ## 六、排查手册（症状 → 先查什么）
 
@@ -4869,6 +4876,16 @@ ruff 绿了之后，「跑测试」又红：`ModuleNotFoundError: No module name
 - **效果**：状态专项 3/3，提案停点专项 3/3，最终 Agent 10/10；提示词质量全量已执行且未通过，报告完整保存。媒体调用 0。
 - **费用**：本轮 Agent 轨迹 8 次运行的模型 token 峰时缓冲折算合计 **¥1.0393**（初始预算：完整提示词评测约 ¥2～5，专项每轮已另行预告）；完整提示词评测 runner 不记录 usage，无法核对其 token 费用，供应商实际账单亦未读取，故不能报告本轮精确实扣。
 - **遗留**：剧组质量 39 个 critical 须单独排障；Agent 尚缺跨轮确认与失败恢复的真实模型案例。全量 `pytest tests -q` 本轮未运行。
+
+### T-90 事件底线「未落剧本」误报修复（2026-12-21，¥0）
+
+- **假设**：剧本页 12/14 件「未落剧本」不是 Agent 删事件，而是前端最长片段包含判据的误报；改成事件认领映射 + 文本匹配兜底后，现行版本应显示 14/14 覆盖，真没写的事件仍判未覆盖。
+- **过程**：读取真实库 `proj_b3a5548d9afd` 的提案、现行版本与对话记录，逐场核对 14 件事件落点；用当前版本数据对比二元组覆盖率（正例最低 0.38，负例最高 0.286）；实现 `Scene.event_ids` + `event_coverage()`，接入生成链路、剧本医生与版本接口；新增 6 条回归测试；运行全量 `uv run pytest tests -q` 与 `npm run build`。
+- **发现的问题**：前端与剧本医生共用同一套字符串探针，均大面积误报；老版本无 `event_ids` 需要兜底，最初阈值 0.25 会把仅共享地名的事件误判覆盖（「外星人降临滨江路」命中滨江路），调整二元组覆盖率阈值到 0.32 后分离。
+- **修改**：见 5.170。
+- **效果**：全量 `pytest tests -q` **1038 passed**（2 warnings，含 1 条测试库清理警告）；真实库现行版本覆盖 14/14；前端 `npm run build` 通过。未调用在线模型、图片或视频服务。
+- **费用**：¥0。
+- **遗留**：`ev_014` 结尾「押回天庭」半句仍未写进 scene_011（覆盖判定只解决「显示」，内容补写需走剧本改稿）；运行中的后端需重载后才返回 `event_coverage`。
 
 ### T-89 修复验收：改集数谎报、待确认谎报与历史说明行（2026-12-21，¥0）
 

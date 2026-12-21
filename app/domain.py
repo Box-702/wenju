@@ -116,6 +116,31 @@ def normalize_id(value: object, prefix: str, *, fallback: str | None = None) -> 
     return f"{prefix}_{slug}"
 
 
+def normalize_event_ids(value: object) -> list[str]:
+    """把模型给的 event_ids 规整成 ``ev_NNN`` 列表（去重保序）。
+
+    兼容数组 / 「ev_001、ev_002」字符串 / ev_1 这类没补零的写法。
+    认不出的 token 原样保留，由调用方按提案事件表过滤。
+    """
+    if value is None:
+        return []
+    raw: object = value
+    if isinstance(raw, str):
+        raw = [x for x in re.split(r"[,，、;；\s]+", raw) if x.strip()]
+    if not isinstance(raw, (list, tuple, set)):
+        raw = [raw]
+    out: list[str] = []
+    for item in raw:
+        token = str(item or "").strip()
+        if not token:
+            continue
+        m = re.fullmatch(r"ev_?0*(\d+)", token, flags=re.IGNORECASE)
+        eid = f"ev_{int(m.group(1)):03d}" if m else token
+        if eid not in out:
+            out.append(eid)
+    return out
+
+
 _ROLE_ALIASES: dict[str, RoleType] = {
     "protagonist": "protagonist", "hero": "protagonist", "主角": "protagonist",
     "主人公": "protagonist", "第一主角": "protagonist",
@@ -480,11 +505,19 @@ class Scene(BaseModel):
     dialogue: list[DialogueLine] = Field(default_factory=list)
     beats: list[ScriptBeat] = Field(default_factory=list)
     adaptation_notes: AdaptationNotes | None = None
+    #: 本场承载的故事提案事件编号（ev_NNN）。生成时由模型认领 + 代码兜底补全，
+    #: 剧本页「事件底线」的拍到了/未落剧本据此判定（不再靠字符串包含猜）。
+    event_ids: list[str] = Field(default_factory=list)
 
     @field_validator("id", mode="before")
     @classmethod
     def _coerce_id(cls, v: object) -> object:
         return normalize_id(v, "scene", fallback=v)
+
+    @field_validator("event_ids", mode="before")
+    @classmethod
+    def _coerce_event_ids(cls, v: object) -> object:
+        return normalize_event_ids(v)
 
     @field_validator("location_id", mode="before")
     @classmethod

@@ -27,6 +27,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from ..domain import normalize_event_ids
 from ..video.rhythm import EPISODE_MAX_SEC, EPISODE_MIN_SEC, EPISODE_TARGET_SEC
 
 log = logging.getLogger(__name__)
@@ -214,6 +215,10 @@ def episode_brief(plan: StoryPlan, ep: EpisodeArc) -> str:
     ]
     for ev in events:
         lines.append(f"  {ev.id}：{ev.text}")
+    lines.append(
+        "【事件认领】每场必须写 event_ids：本场承载的事件编号（如 [\"ev_001\"]），"
+        "一场可认领多件；本集每件事件至少被一场认领，不许漏。"
+    )
     if ep.hook:
         lines.append(f"【结尾钩子】本集最后一个节拍要落在：{ep.hook}")
     lines.append(
@@ -223,6 +228,125 @@ def episode_brief(plan: StoryPlan, ep: EpisodeArc) -> str:
         "禁止为了压时长删事件——装不下是提案的事，不是你的事。"
     )
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------
+# 事件底线覆盖判定（剧本页「拍到了 / 未落剧本」+ 剧本医生共用）
+#
+# 旧判据是「事件文本最长片段原样出现在节拍里」——扩写必然改写用词，
+# 实测 14 件里 12 件被误报未落（2026-12-21《大闹天宫·二郎神》）。
+# 现在以场景的 event_ids 认领为准；老版本没有 event_ids 时，用同集场景
+# 文本对事件二元组的覆盖率兜底，阈值以下才算真没落剧本。
+# 阈值 0.32：实测改写正例最低 0.357（《大闹天宫》14 件里最低 0.38），
+# 真没写的负例最高 0.286。
+# ---------------------------------------------------------------------
+
+EVENT_COVERAGE_THRESHOLD = 0.32
+
+
+def _cjk_text(text: str) -> str:
+    return re.sub(r"[^0-9A-Za-z\u4e00-\u9fff]+", "", str(text or ""))
+
+
+def _event_bigrams(text: str) -> set[str]:
+    s = _cjk_text(text)
+    if len(s) < 2:
+        return {s} if s else set()
+    return {s[i:i + 2] for i in range(len(s) - 1)}
+
+
+def _scene_event_text(scene: Any) -> str:
+    """场景里用于事件匹配的文本（场头 + 目的/冲突 + 动作/对白节拍）。"""
+    parts = [
+        getattr(scene, "title", "") or "",
+        getattr(scene, "purpose", "") or "",
+        getattr(scene, "conflict", "") or "",
+        getattr(scene, "entry_state", "") or "",
+        getattr(scene, "exit_state", "") or "",
+    ]
+    for b in getattr(scene, "beats", None) or []:
+        parts.append(getattr(b, "text", None) or getattr(b, "line", None) or "")
+    for d in getattr(scene, "dialogue", None) or []:
+        if isinstance(d, dict):
+            parts.append(str(d.get("line") or ""))
+        else:
+            parts.append(str(getattr(d, "line", "") or ""))
+    for act in getattr(scene, "action", None) or []:
+        parts.append(str(act or ""))
+    return " ".join(p for p in parts if p)
+
+
+def _event_scene_score(event_text: str, scene: Any) -> float:
+    """事件文本的二元组有多少比例出现在场景文本里（0–1）。"""
+    ev = _event_bigrams(event_text)
+    if not ev:
+        return 0.0
+    sc = _event_bigrams(_scene_event_text(scene))
+    return len(ev & sc) / len(ev)
+
+
+def _best_event_scene(event: StoryEvent, scenes: list[Any]) -> tuple[Any, float]:
+    ep = int(event.episode or 1)
+    cands = [sc for sc in scenes if int(getattr(sc, "episode", 1) or 1) == ep] or scenes
+    best: Any = None
+    best_score = 0.0
+    for sc in cands:
+        score = _event_scene_score(event.text, sc)
+        if score > best_score:
+            best, best_score = sc, score
+    return best, best_score
+
+
+def event_coverage(events: list[StoryEvent], scenes: list[Any]) -> dict[str, list[str]]:
+    """事件 → 承载场景 id 列表（未覆盖的事件不出现在结果里）。
+
+    优先认场景的 event_ids；没有认领的老版本按同集文本覆盖率兜底。
+    """
+    scenes = list(scenes or [])
+    valid_ids = {e.id for e in events or [] if e.id}
+    cov: dict[str, list[str]] = {}
+    for sc in scenes:
+        sid = str(getattr(sc, "id", "") or "")
+        for eid in normalize_event_ids(getattr(sc, "event_ids", None)):
+            if eid not in valid_ids:
+                continue
+            ids = cov.setdefault(eid, [])
+            if sid and sid not in ids:
+                ids.append(sid)
+    for ev in events or []:
+        if not ev.id or cov.get(ev.id):
+            continue
+        best, score = _best_event_scene(ev, scenes)
+        if best is not None and score >= EVENT_COVERAGE_THRESHOLD:
+            cov[ev.id] = [str(getattr(best, "id", ""))]
+    return cov
+
+
+def bind_event_ids(plan: StoryPlan, scenes: list[Any]) -> list[str]:
+    """确定性收口场景 event_ids：过滤无效编号，漏认领事件按文本匹配补到最匹配的场。
+
+    返回仍未被覆盖的事件编号（真实漏落，调用方记日志/告警）。
+    """
+    events = list(plan.understanding.events or [])
+    valid = {e.id for e in events if e.id}
+    scenes = list(scenes or [])
+    covered: set[str] = set()
+    for sc in scenes:
+        ids = [eid for eid in normalize_event_ids(getattr(sc, "event_ids", None)) if eid in valid]
+        sc.event_ids = ids
+        covered.update(ids)
+    for ev in events:
+        if not ev.id or ev.id in covered:
+            continue
+        best, score = _best_event_scene(ev, scenes)
+        if best is not None and score >= EVENT_COVERAGE_THRESHOLD:
+            best.event_ids = list(best.event_ids) + [ev.id]
+            covered.add(ev.id)
+            log.info("事件 %s 未认领，按文本匹配补到 %s（%.2f）", ev.id, best.id, score)
+    missing = [ev.id for ev in events if ev.id and ev.id not in covered]
+    if missing:
+        log.warning("故事提案事件未落剧本：%s", "、".join(missing))
+    return missing
 
 
 def _name_key(name: str) -> str:
@@ -523,6 +647,7 @@ def generate_from_plan(
         prev = _episode_recap(script)
 
     merged = _merge_episode_scripts(title, scripts, plan)
+    missing_events = bind_event_ids(plan, merged.scenes)
     artifacts = {
         "mode": "plan",
         "episodes": len(plan.episodes),
@@ -531,5 +656,7 @@ def generate_from_plan(
             "episodes": len(plan.episodes),
             "events": len(plan.understanding.events),
         },
+        "event_coverage": event_coverage(plan.understanding.events, merged.scenes),
+        "events_missing": missing_events,
     }
     return merged, artifacts

@@ -524,6 +524,34 @@ def test_scene_order_reorder_persists_as_new_version(client, store, sample_text)
     assert bad.status_code == 400
 
 
+def test_version_detail_returns_event_coverage(client, store, sample_text):
+    """剧本页「事件底线」判据由后端给：场景 event_ids 认领 + 老版本文本匹配兜底。"""
+    from app.pipeline.patch import make_source_script
+
+    project = _import_project(client, sample_text)
+    p = store.get_project(project["id"])
+    script = make_source_script("雨夜", sample_text)
+    store.set_story_plan(p.id, {
+        "understanding": {
+            "events": [
+                {"id": "ev_001", "text": "林然把车停在旧楼前", "episode": 1},
+                {"id": "ev_002", "text": "穿红雨衣的男人把照片按在桌上", "episode": 1},
+                {"id": "ev_003", "text": "外星人降临滨江路", "episode": 1},
+            ]
+        },
+        "episodes": [{"index": 1, "title": "第一集"}],
+        "status": "confirmed",
+    })
+    v = store.create_version(
+        p, script, source_type="generation", label="初始生成", set_current=True,
+    )
+    data = client.get(f"/api/versions/{v.id}").json()
+    cov = data["event_coverage"]
+    assert cov.get("ev_001") == [script.scenes[0].id]
+    assert "ev_002" in cov
+    assert "ev_003" not in cov          # 真没写的事件仍显示未落剧本
+
+
 # ---------- 静态资源 / 导出文件名 / 数据库超时 ----------
 
 

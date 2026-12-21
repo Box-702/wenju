@@ -28,6 +28,7 @@ from ..domain import (
     Script,
     ScriptBeat,
     Source,
+    normalize_event_ids,
     normalize_id,
 )
 from ..llm import LLM
@@ -166,6 +167,24 @@ class _SceneIn(BaseModel):
     #: 段落改编决策（D-90）：本场覆盖的 seg id 与目标秒数。
     source_segments: list[str] = Field(default_factory=list)
     target_sec: float | None = None
+    #: 故事提案事件认领（D-71 事件底线）：本场承载哪些 ev_NNN。
+    event_ids: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _alias_event_ids(cls, data: object) -> object:
+        # 模型偶尔把 event_ids 写成 events / event_id；统一收进来。
+        if isinstance(data, dict) and not data.get("event_ids"):
+            for key in ("events", "event_id", "event_refs"):
+                if data.get(key):
+                    data = {**data, "event_ids": data[key]}
+                    break
+        return data
+
+    @field_validator("event_ids", mode="before")
+    @classmethod
+    def _coerce_event_ids(cls, v: object) -> object:
+        return normalize_event_ids(v)
 
     @field_validator("source_segments", mode="before")
     @classmethod
@@ -995,6 +1014,7 @@ def generate_script(
                             if b.type == "dialogue" and b.speaker and b.line
                         ],
                         beats=beats,
+                        event_ids=s.event_ids,
                     )
                 )
             if not scenes:

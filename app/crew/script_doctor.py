@@ -97,25 +97,20 @@ def _check_structure(script: Script, out: list[DoctorIssue]) -> None:
 
 
 def _check_events(script: Script, plan: Any, out: list[DoctorIssue]) -> int:
-    """扩写底线：提案事件有没有被写丢（关键词命中节拍文本即算覆盖）。"""
+    """扩写底线：提案事件有没有被写丢（场景 event_ids 认领 + 文本匹配兜底）。"""
     if plan is None or not getattr(plan, "understanding", None):
         return 0
-    corpus = "".join(
-        (b.text or "") + (b.line or "") for sc in script.scenes for b in sc.beats
-    )
-    missing = []
-    for ev in plan.understanding.events:
-        # 取事件文本里最长的 2-4 字片段做探针（人名/道具/动作词）
-        tokens = [t for t in re.split(r"[\s，。、；：「」“”（）\-/]+", ev.text) if len(t) >= 2]
-        probe = max(tokens, key=len) if tokens else ""
-        if probe and probe not in corpus:
-            missing.append(ev)
+    from ..pipeline.story_plan import event_coverage
+
+    events = list(plan.understanding.events or [])
+    cov = event_coverage(events, script.scenes)
+    missing = [ev for ev in events if ev.id and not cov.get(ev.id)]
     for ev in missing[:8]:
         out.append(DoctorIssue("error", "事件",
                                f"提案事件「{ev.text[:30]}」在剧本里找不到对应节拍（被写丢了？）"))
     if len(missing) > 8:
         out.append(DoctorIssue("error", "事件", f"另有 {len(missing) - 8} 件提案事件未覆盖"))
-    return len(plan.understanding.events)
+    return len(events)
 
 
 def _check_dialogue(script: Script, out: list[DoctorIssue]) -> int:

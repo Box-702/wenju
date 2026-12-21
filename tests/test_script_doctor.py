@@ -109,6 +109,20 @@ def test_提案事件写丢判error():
     assert len(errs) == 1 and "黑森林蛋糕" in errs[0].text
 
 
+def test_改写用词的事件不被误报写丢():
+    """扩写把事件写成画面（不是原句照抄）：不能再拿最长片段当探针误报。"""
+    s = _script([
+        ScriptBeat(id="beat_001", type="action",
+                   text="林远抓起一块黑森林蛋糕塞进嘴里，嘴角沾满奶油。"),
+    ])
+    rep = doctor_script(s, _plan([
+        ("林远造出替身β", "1"),              # 没写
+        ("β第一次品尝黑森林蛋糕", "1"),      # 改写成画面了
+    ]))
+    errs = [i for i in rep.issues if i.severity == "error" and i.area == "事件"]
+    assert len(errs) == 1 and "造出替身" in errs[0].text
+
+
 # ---------------------------------------------------------------- 钩子与过审
 
 

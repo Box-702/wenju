@@ -130,11 +130,9 @@ function roleLabel(role) {
   return ROLE_LABELS[String(role).toLowerCase()] || role
 }
 
-// ---- 全部节拍文本拼接（事件底线判据 + 人物台词量共用底料） ----
+// ---- 全部节拍（人物台词量底料） ----
 const allBeats = computed(() =>
   (store.viewerScript?.scenes || []).flatMap((s) => s.beats || []))
-const allBeatText = computed(() =>
-  allBeats.value.map((b) => `${b.text || ''}${b.line || ''}`).join('\n'))
 
 // ---- 人物表：storyPlan 角色 ∪ viewerScript 身份（头像 / 台词量） ----
 const charRows = computed(() => {
@@ -168,17 +166,13 @@ const eventGroups = computed(() => {
   return [...map.entries()].map(([ep, list]) => ({ ep, list }))
 })
 
-// 「拍到了」判据：事件文本里最长的 2+ 字片段是否出现在正文节拍文本里（纯前端字符串包含）。
-function longestFragment(text) {
-  const parts = String(text || '').split(/[^0-9A-Za-z\u4e00-\u9fff]+/)
-  let best = ''
-  for (const p of parts) if (p.length >= 2 && p.length > best.length) best = p
-  return best
-}
+// 「拍到了」判据：后端按场景 event_ids 认领 + 文本匹配兜底给出的覆盖映射。
+// 不再用事件最长片段做字符串包含——扩写会改写用词，必误报。
 function eventCovered(ev) {
-  const frag = longestFragment(ev?.text)
-  if (!frag) return false
-  return allBeatText.value.includes(frag)
+  if (!ev?.id) return false
+  const scenes = store.viewerCoverage?.[ev.id]
+  if (Array.isArray(scenes) && scenes.length) return true
+  return (store.viewerScript?.scenes || []).some((s) => (s.event_ids || []).includes(ev.id))
 }
 
 // =====================================================================

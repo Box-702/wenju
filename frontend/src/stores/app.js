@@ -50,6 +50,7 @@ export const store = reactive({
   agentOpen: localStorage.getItem('sw-agent-open') !== '0',
   storyPlan: null,     // 当前作品的故事规划（理解卡 + 分集提案，D-71）
   viewerScript: null,  // 当前查看版本的结构化剧本（默认最新版，历史预览时是所选版本）
+  viewerCoverage: {},  // 当前查看版本的事件覆盖映射 {ev_id: [scene_id]}（事件底线判据）
   viewerVersionId: null, // 当前查看的版本 id（与 versions[0] 不同表示正在预览历史版本）
 
   // 杂项标记
@@ -523,7 +524,7 @@ export async function stopActiveChatTurn() {
 // ---------------------------------------------------------------------
 /** 加载最新版本全文 + 结构化剧本；token 过期时不写入。 */
 export async function loadViewer(token = _navSeq) {
-  if (!store.pid) { store.viewerScript = null; store.viewerVersionId = null; return }
+  if (!store.pid) { store.viewerScript = null; store.viewerCoverage = {}; store.viewerVersionId = null; return }
   try {
     const versions = await api(`/projects/${store.pid}/versions`)
     if (!_isCurrent(token)) return
@@ -533,15 +534,18 @@ export async function loadViewer(token = _navSeq) {
         const full = await api(`/versions/${versions[0].id}`)
         if (!_isCurrent(token)) return
         store.viewerScript = full.script || null
+        store.viewerCoverage = full.event_coverage || {}
         store.viewerVersionId = versions[0].id
-      } catch { store.viewerScript = null; store.viewerVersionId = null }
+      } catch { store.viewerScript = null; store.viewerCoverage = {}; store.viewerVersionId = null }
     } else {
       store.viewerScript = null
+      store.viewerCoverage = {}
       store.viewerVersionId = null
     }
   } catch (e) {
     if (!_isCurrent(token)) return
     store.viewerScript = null
+    store.viewerCoverage = {}
     store.viewerVersionId = null
     notify('剧本内容加载失败：' + e.message)
   }
@@ -557,6 +561,7 @@ export async function selectScriptVersion(versionId) {
     const full = await api(`/versions/${versionId}`)
     if (store.pid !== pid || _navSeq !== seq) return false
     store.viewerScript = full.script || null
+    store.viewerCoverage = full.event_coverage || {}
     store.viewerVersionId = versionId
     return true
   } catch (e) {

@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import math
 import re
+from collections.abc import Callable
 from typing import Any
 
 from ..domain import (
@@ -1185,6 +1186,7 @@ class DirectorAgent(CrewAgent):
         scene_ids: list[str] | None = None,
         adaptation_type: str | None = None,
         visual_style: str | None = None,
+        on_progress: Callable[[str], None] | None = None,
         **kwargs: Any,
     ) -> CrewTaskResult:
         """执行场景拆解。
@@ -1211,6 +1213,14 @@ class DirectorAgent(CrewAgent):
         if not targets:
             return CrewTaskResult(success=False, summary="没有找到目标场景")
 
+        def report(message: str) -> None:
+            if on_progress:
+                try:
+                    on_progress(message)
+                except Exception:  # noqa: BLE001  进度上报失败不能拖垮拆解
+                    log.debug("导演进度上报失败", exc_info=True)
+
+        report(f"准备拆解 {len(targets)} 个场景")
         default_pacing = _default_pacing(adaptation_type)
         # D-90：目标带与每场目标一次算清；校验/闸门/分集都用同一把尺子。
         band_lo, band_target, band_hi, episodes, scene_targets = _runtime_targets(
@@ -1228,6 +1238,7 @@ class DirectorAgent(CrewAgent):
             breakdowns: list[SceneBreakdown] = []
             order = 0
             for batch in batches:
+                report("设计镜头：" + "、".join(sc.title for sc in batch))
                 bds, order = self._design_batch(
                     script, batch, adaptation_type, visual_style,
                     default_pacing, order,
@@ -1248,14 +1259,18 @@ class DirectorAgent(CrewAgent):
             fixed = repair_dialogue_claims(script, breakdowns)
             if fixed:
                 log.info("导演拆解：闸门前修复 %d 处台词认领", fixed)
+            report("连续性校验")
             critique = self._validate_continuity(
                 breakdowns, script,
                 budget_sec=band_target, min_sec=band_lo, max_sec=band_hi,
                 scene_targets=scene_targets,
             )
+            if critique:
+                report(f"校验发现 {len(critique)} 处问题，准备修正重拆")
             if not critique:
                 # 校验通过也要过确定性闸门：闸门按「目标」而不是「上限」收——
                 # 多出来的秒数就是多出来的成本与拖沓。
+                report("时长与运镜校准")
                 gated, notes = enforce_duration_budget(
                     breakdowns, band_target,
                     shots_dialogue=dialogue_map_for(script, breakdowns),
@@ -1284,6 +1299,7 @@ class DirectorAgent(CrewAgent):
                 return CrewTaskResult(data=gated, summary=summary)
 
         # 迭代用完仍不合格：批评可以不理，预算不能不理——钱是硬约束。
+        report("连续性校验仍有遗留，做预算与运镜兜底")
         gated, notes = enforce_duration_budget(
             last, band_target,
             shots_dialogue=dialogue_map_for(script, last),
@@ -2131,10 +2147,12 @@ def run_director(
     scene_ids: list[str] | None = None,
     adaptation_type: str | None = None,
     visual_style: str | None = None,
+    on_progress: Callable[[str], None] | None = None,
 ) -> CrewTaskResult:
     """快捷入口：执行导演场景拆解。"""
     agent = DirectorAgent(llm)
     return agent.run(
         script, scene_ids=scene_ids,
         adaptation_type=adaptation_type, visual_style=visual_style,
+        on_progress=on_progress,
     )

@@ -20,10 +20,53 @@
           <span v-if="s.detail" class="ts-detail">{{ s.detail }}</span>
         </li>
       </ol>
-      <p v-else class="tc-step-empty">
-        {{ state === 'running' ? '正在排队启动…' : '这一步没有留下过程记录。' }}
+      <p v-else-if="!resultText" class="tc-step-empty">
+        {{ state === 'running' || state === 'pending' ? '正在排队启动…' : '这一步没有留下过程记录。' }}
       </p>
       <p v-if="resultText" class="tc-result">{{ resultText }}</p>
+      <template v-if="outputKind && state === 'done'">
+        <button class="tc-link" type="button" @click="toggleOutput">
+          {{ outputOpen ? '收起产出' : (outputKind === 'breakdown' ? '查看镜头方案' : '查看风格指南') }}
+        </button>
+        <div v-if="outputOpen" class="tc-output">
+          <p v-if="outputLoading" class="tc-output-state">读取产出中…</p>
+          <p v-else-if="outputError" class="tc-output-state">{{ outputError }}</p>
+          <template v-else-if="outputKind === 'breakdown' && directorOutput">
+            <div class="out-summary">
+              共 {{ directorOutput.sceneCount }} 个场景 · {{ directorOutput.shotCount }} 个镜头 ·
+              约 {{ directorOutput.totalSec.toFixed(1) }} 秒
+            </div>
+            <div v-for="sc in directorOutput.scenes" :key="sc.sceneId" class="out-scene">
+              <div class="out-scene-head">{{ sc.label }} · {{ sc.shots.length }} 镜 · {{ sc.totalSec.toFixed(1) }} 秒</div>
+              <ul class="out-shots">
+                <li v-for="s in sc.shots" :key="s.id" :title="s.action || s.title || ''">
+                  <span class="out-shot-meta">{{ s.shotTypeLabel }} · {{ s.duration }}s</span>
+                  <span class="out-shot-text">{{ s.title }}</span>
+                </li>
+              </ul>
+            </div>
+            <button class="tc-link" type="button" @click="goClips">去分镜页查看</button>
+          </template>
+          <template v-else-if="outputKind === 'style' && styleOutput">
+            <div v-if="styleOutput.palette.length || styleOutput.lighting || styleOutput.camera" class="out-style-top">
+              <div v-if="styleOutput.palette.length" class="out-palette">
+                <span v-for="c in styleOutput.palette" :key="c" :title="c" :style="{ background: c }"></span>
+              </div>
+              <p v-if="styleOutput.lighting" class="out-line"><b>光线</b>{{ styleOutput.lighting }}</p>
+              <p v-if="styleOutput.camera" class="out-line"><b>运镜</b>{{ styleOutput.camera }}</p>
+            </div>
+            <div v-for="c in styleOutput.chars" :key="`c:${c.name}`" class="out-anchor">
+              <span class="out-anchor-name">{{ c.name }}</span>
+              <span class="out-anchor-text">{{ c.text }}</span>
+            </div>
+            <div v-for="l in styleOutput.envs" :key="`l:${l.name}`" class="out-anchor">
+              <span class="out-anchor-name">{{ l.name }}</span>
+              <span class="out-anchor-text">{{ l.text }}</span>
+            </div>
+            <button class="tc-link" type="button" @click="goAssets">去完整素材库查看</button>
+          </template>
+        </div>
+      </template>
       <div v-if="referenceImages.length" class="tc-images">
         <button v-for="a in referenceImages" :key="a.id" type="button" class="tc-image"
           :title="`查看${a.name}大图`" @click="store.assetPreview = a">
@@ -90,6 +133,137 @@ const resultText = computed(() => {
   return ''
 })
 const isReference = computed(() => props.payload.name === '参考资产')
+
+// ---- 产出查看：导演拆解（镜头方案）/ 美术指导（风格指南）----
+// 这两步的产物不落在资产库里；任务卡此前只有一行摘要、步骤经常是空的，
+// 点开只能看到「没有留下过程记录」。现在按任务 artifacts 读取并就地展开。
+const SHOT_TYPE_LABELS = {
+  extreme_wide: '大远景', wide: '远景', medium: '中景', close_up: '近景',
+  extreme_close_up: '大特写', over_shoulder: '过肩', pov: '主观',
+}
+const isDirector = computed(() => String(props.payload.name || '').startsWith('导演拆解'))
+const isStyle = computed(() => props.payload.name === '美术指导')
+const artifacts = computed(() => task.value?.artifacts || {})
+const outputKind = computed(() => {
+  const kind = artifacts.value.kind
+  if (kind === 'breakdown' || isDirector.value) return 'breakdown'
+  if (kind === 'style_guide' || isStyle.value) return 'style'
+  return ''
+})
+const outputOpen = ref(false)
+const outputLoading = ref(false)
+const outputError = ref('')
+const directorOutput = ref(null)
+const styleOutput = ref(null)
+
+function parseTs(value) {
+  if (!value) return NaN
+  const raw = String(value)
+  return Date.parse(/[zZ]|[+-]\d{2}:?\d{2}$/.test(raw) ? raw : `${raw}Z`)
+}
+
+async function loadDirectorOutput() {
+  const pid = props.payload.project_id || store.pid
+  if (!pid) { outputError.value = '缺少作品信息。'; return }
+  let detail = null
+  const vid = artifacts.value.video_version_id
+  if (vid) {
+    try { detail = await api(`/video-versions/${vid}`) } catch { detail = null }
+  }
+  if (!detail) {
+    // 历史任务没有 artifacts：按任务名找对应的镜头方案版本；找不到名称匹配就取
+    // 任务结束前最近生成的那一版（任务刚完成时写入的版本时间紧贴 finished_at）。
+    const versions = await api(`/projects/${pid}/video-versions`)
+    const wanted = props.payload.name || ''
+    let list = (versions || []).filter(v => v.label === wanted)
+    if (!list.length) list = (versions || []).filter(v => String(v.label || '').startsWith('导演拆解'))
+    if (!list.length) list = versions || []
+    const finished = parseTs(task.value?.finished_at)
+    const before = Number.isFinite(finished)
+      ? list.filter(v => parseTs(v.created_at) <= finished + 1500)
+      : []
+    const pick = (before.length ? before : list)[0]
+    if (!pick) { outputError.value = '还没有找到镜头方案。'; return }
+    detail = await api(`/video-versions/${pick.id}`)
+  }
+  const shots = [...(detail.shots || [])].sort(
+    (a, b) => (a.order ?? 0) - (b.order ?? 0),
+  )
+  const grouped = new Map()
+  for (const shot of shots) {
+    const sid = shot.scene_id || ''
+    if (!grouped.has(sid)) grouped.set(sid, [])
+    grouped.get(sid).push({
+      id: shot.id || `${sid}-${shot.order}`,
+      shotTypeLabel: SHOT_TYPE_LABELS[shot.shot_type] || shot.shot_type || '镜头',
+      duration: Number(shot.duration_sec || 0).toFixed(1).replace(/\.0$/, ''),
+      title: shot.subject || shot.action || '',
+      action: shot.action || '',
+    })
+  }
+  const scenes = [...grouped.entries()].map(([sceneId, rows]) => {
+    const num = String(sceneId).replace(/^scene_/, '')
+    return {
+      sceneId,
+      label: num ? `场景 ${num}` : '场景',
+      shots: rows,
+      totalSec: rows.reduce((sum, r) => sum + Number(r.duration || 0), 0),
+    }
+  })
+  const totalSec = shots.reduce((sum, s) => sum + Number(s.duration_sec || 0), 0)
+  directorOutput.value = {
+    scenes,
+    sceneCount: scenes.length,
+    shotCount: shots.length,
+    totalSec,
+  }
+}
+
+async function loadStyleOutput() {
+  const pid = props.payload.project_id || store.pid
+  if (!pid) { outputError.value = '缺少作品信息。'; return }
+  const lib = await api(`/projects/${pid}/library`)
+  const sg = lib.style_guide || {}
+  const charNames = Object.fromEntries((lib.characters || []).map(c => [c.char_id, c.name]))
+  const locNames = Object.fromEntries((lib.locations || []).map(l => [l.loc_id, l.name]))
+  const chars = Object.entries(sg.character_appearances || {})
+    .map(([id, text]) => ({ name: charNames[id] || id, text: String(text || '') }))
+    .filter(x => x.text)
+  const envs = Object.entries(sg.environment_descriptions || {})
+    .map(([id, text]) => ({ name: locNames[id] || id, text: String(text || '') }))
+    .filter(x => x.text)
+  styleOutput.value = {
+    palette: sg.color_palette || [],
+    lighting: sg.lighting_style || '',
+    camera: sg.camera_style || '',
+    chars,
+    envs,
+  }
+  if (!styleOutput.value.palette.length && !styleOutput.value.lighting
+      && !styleOutput.value.camera && !chars.length && !envs.length) {
+    outputError.value = '还没有找到风格指南内容。'
+  }
+}
+
+async function toggleOutput() {
+  if (!outputKind.value) return
+  if (outputOpen.value) { outputOpen.value = false; return }
+  outputOpen.value = true
+  if (outputError.value) { outputError.value = ''; directorOutput.value = null; styleOutput.value = null }
+  if (outputKind.value === 'breakdown' && !directorOutput.value) {
+    outputLoading.value = true
+    try { await loadDirectorOutput() } catch (e) {
+      outputError.value = `读取产出失败：${e.message || e}`
+    } finally { outputLoading.value = false }
+  } else if (outputKind.value === 'style' && !styleOutput.value) {
+    outputLoading.value = true
+    try { await loadStyleOutput() } catch (e) {
+      outputError.value = `读取产出失败：${e.message || e}`
+    } finally { outputLoading.value = false }
+  }
+}
+function goClips() { store.wbView = 'clips' }
+function goAssets() { store.overlay = 'assets' }
 
 async function showReferenceImages(result) {
   const pid = props.payload.project_id
@@ -198,6 +372,28 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer) })
   background: rgba(255, 255, 255, .04); font-size: 11.5px; line-height: 1.55;
   color: var(--muted); white-space: pre-wrap;
 }
+.tc-output {
+  margin-top: 8px; padding: 9px 10px; border-radius: var(--radius-sm);
+  border: 1px solid var(--line); background: rgba(0, 0, 0, .14);
+  max-height: 280px; overflow-y: auto;
+}
+.tc-output-state { margin: 0; font-size: 11.5px; color: var(--dim); }
+.out-summary { font-size: 11px; color: var(--dim); margin-bottom: 6px; }
+.out-scene { margin-top: 8px; }
+.out-scene:first-of-type { margin-top: 0; }
+.out-scene-head { font-size: 11.5px; color: var(--ink); font-weight: 500; margin-bottom: 4px; }
+.out-shots { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.out-shots li { display: flex; align-items: baseline; gap: 7px; font-size: 11.5px; color: var(--muted); }
+.out-shot-meta { flex: none; color: var(--dim); font-family: var(--mono); font-size: 10.5px; }
+.out-shot-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.out-style-top { display: flex; flex-direction: column; gap: 5px; margin-bottom: 7px; }
+.out-palette { display: flex; gap: 4px; flex-wrap: wrap; }
+.out-palette span { width: 18px; height: 18px; border-radius: 4px; border: 1px solid rgba(255,255,255,.18); }
+.out-line { margin: 0; font-size: 11.5px; color: var(--muted); line-height: 1.55; }
+.out-line b { color: var(--dim); font-weight: 400; margin-right: 7px; }
+.out-anchor { display: flex; align-items: baseline; gap: 8px; padding: 4px 0; border-top: 1px dashed var(--line); font-size: 11.5px; }
+.out-anchor-name { flex: none; width: 68px; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.out-anchor-text { flex: 1; min-width: 0; color: var(--muted); line-height: 1.55; }
 .tc-images { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .tc-image { width: 150px; padding: 0; overflow: hidden; border: 1px solid var(--line);
   border-radius: var(--radius-sm); background: var(--surface-2); color: var(--ink); text-align: left; cursor: pointer; }

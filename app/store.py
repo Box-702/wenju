@@ -650,6 +650,7 @@ class SubAgentTaskRow(Base):
     project_id: Mapped[str] = mapped_column(default="", index=True)
     steps_json: Mapped[str] = mapped_column(default="[]")
     result: Mapped[str | None] = mapped_column(default=None)
+    artifacts_json: Mapped[str] = mapped_column(default="{}")
     created_at: Mapped[datetime] = mapped_column(default=_now)
     finished_at: Mapped[datetime | None] = mapped_column(default=None)
 
@@ -775,6 +776,10 @@ class Store:
                 if "project_id" not in cols_task:
                     with self.engine.begin() as conn:
                         conn.execute(text("ALTER TABLE subagent_tasks ADD COLUMN project_id VARCHAR DEFAULT ''"))
+                if "artifacts_json" not in cols_task:
+                    with self.engine.begin() as conn:
+                        conn.execute(text(
+                            "ALTER TABLE subagent_tasks ADD COLUMN artifacts_json VARCHAR DEFAULT '{}'"))
 
             # ---- chat_messages 表：消息附带图片列（老库补列）----
             if "chat_messages" in tables:
@@ -2376,6 +2381,7 @@ class Store:
             row.project_id = task.get("project_id", "")
             row.steps_json = json.dumps(task.get("steps") or [], ensure_ascii=False)
             row.result = task.get("result")
+            row.artifacts_json = json.dumps(task.get("artifacts") or {}, ensure_ascii=False)
             created = _as_datetime(task.get("created_at"))
             if created is not None:
                 row.created_at = created
@@ -2408,6 +2414,7 @@ def _subagent_task_dict(row: SubAgentTaskRow) -> dict[str, Any]:
         "project_id": row.project_id or "",
         "steps": _json_load(row.steps_json, []),
         "result": row.result,
+        "artifacts": _json_load(row.artifacts_json, {}),
         "created_at": row.created_at.isoformat(),
         "finished_at": row.finished_at.isoformat() if row.finished_at else None,
     }

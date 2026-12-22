@@ -305,7 +305,7 @@ Wenju/
 │   ├── runner.py             #   引擎
 │   └── fixtures/             #   录制的真实产出（离线回归用）
 │
-└── tests/                    # 测试套件（1038 tests，86 个测试文件）
+└── tests/                    # 测试套件（1042 tests，87 个测试文件）
 ```
 
 ## 环境变量
@@ -343,7 +343,7 @@ Wenju/
 
 ```bash
 python -m pytest tests -q
-# 1038 passed，2 warnings（2026-12-21 实测）
+# 1042 passed，1 warning（2026-12-21 实测）
 ```
 
 ## 提示词质量 eval

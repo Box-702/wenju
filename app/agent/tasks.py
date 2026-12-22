@@ -41,6 +41,9 @@ class SubAgentTask:
     # 任务归属的作品（2026-11-11 权限审计）：此前任务表无项目标签，
     # get_status 拿全局 list_tasks() 会把 A 作品的出片任务报进 B 作品的对话。
     project_id: str = ""
+    # 任务产出的定位信息（如导演拆解的 video_version_id、风格指南的项目级标记）。
+    # 前端任务卡据此提供「查看产出」入口；旧任务没有该字段时按名称兜底发现。
+    artifacts: dict[str, Any] = field(default_factory=dict)
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
     finished_at: datetime | None = None
 
@@ -52,6 +55,7 @@ class SubAgentTask:
             "project_id": self.project_id,
             "steps": [{"label": s.label, "status": s.status, "detail": s.detail} for s in self.steps],
             "result": self.result,
+            "artifacts": dict(self.artifacts or {}),
             "created_at": self.created_at.isoformat(),
             "finished_at": self.finished_at.isoformat() if self.finished_at else None,
         }

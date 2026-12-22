@@ -2987,6 +2987,14 @@ ruff 绿了之后，「跑测试」又红：`ModuleNotFoundError: No module name
 - **解法**：`Scene` 增加 `event_ids`（模型在场景阶段认领本场承载的 `ev_NNN`，`generate_from_plan` 合并后过滤无效编号并按同集文本二元组覆盖率兜底补认领）；新增 `story_plan.event_coverage()` 统一判定（优先 `event_ids`，老版本无该字段时按同集场景文本二元组覆盖率 ≥0.32 兜底）；`GET /versions/{id}` 返回 `event_coverage`，前端改读该映射，不再在前端拼字符串猜；剧本医生复用同一判定。当前版本无需重新生成即可正确显示 14/14。
 - **涉及文件**：`app/domain.py` · `app/pipeline/generation.py` · `app/pipeline/story_plan.py` · `app/crew/script_doctor.py` · `app/api/versions.py` · `frontend/src/stores/app.js` · `frontend/src/components/workbench/ScriptView.vue` · `tests/test_story_plan.py` · `tests/test_script_doctor.py` · `tests/test_api.py`。
 
+### 5.171 导演拆解与美术指导任务卡没有过程记录也点不开产出（2026-12-21）
+
+- **症状**：对话里启动「导演拆解」「美术指导」后，两张后台任务卡展开只显示摘要文本（或「这一步没有留下过程记录」），看不到分镜方案与风格指南，也没有可点的产出入口；「参考资产」卡却能看到图片。
+- **根因**：`breakdown_scenes` / `generate_style_guide` 的 `_run` 从未调用 `runner.update_step`，任务快照 `steps` 是空数组；`SubAgentTask` 也没有产物定位字段，`TaskCard.vue` 只对 `name === '参考资产'` 解析结果里的资产 id，对另外两步没有任何「查看产出」逻辑（产出其实分别落在 `video_versions` 与项目 `video_style`）。
+- **解法**：① `DirectorAgent.run` / `ArtDirectorAgent.run` 增加可选 `on_progress` 回调，沿 `run_director` / `run_art_director` 透传，在拆分批次、连续性校验、时长运镜闸门、风格分析/撰写/校验处上报步骤；剧组工具与生产流水线接入 `runner.update_step`。② `SubAgentTask` 增加 `artifacts` 并落库到 `subagent_tasks.artifacts_json`（老库启动补列）；导演任务记录 `video_version_id / scenes / shots`，美术指导记录 `style_guide` 标记。③ `TaskCard.vue` 在完成后显示「查看镜头方案 / 查看风格指南」，就地展开分镜按场分组列表（含景别/时长/主体）或色板/光线/运镜/角色造型/环境锚，并提供「去分镜页查看 / 去完整素材库查看」；旧任务没有 artifacts 时按任务名与结束时间匹配已有版本/项目数据兜底；有摘要文本时不再显示「没有留下过程记录」。
+- **涉及文件**：`app/crew/director.py` · `app/crew/art_director.py` · `app/chat/tools/crew.py` · `app/agent/production.py` · `app/agent/tasks.py` · `app/store.py` · `frontend/src/components/TaskCard.vue` · `tests/test_task_output_records.py`。
+
+
 ## 六、排查手册（症状 → 先查什么）
 ## 六、排查手册（症状 → 先查什么）
 
@@ -3005,6 +3013,7 @@ ruff 绿了之后，「跑测试」又红：`ModuleNotFoundError: No module name
 | 视频任务失败 | 错误信息里是 `402/insufficient balance`（余额）还是 `400`（内容审核）还是 `Invalid header`（provider key） |
 | 任务长时间 `generating` | 直接拿 `external_task_id` 查服务商真实状态，再对照状态映射（子串陷阱） |
 | 后台任务没动静 | 用 `GET /api/tasks` 确认任务是否真的创建（别信回复文本） |
+| 导演拆解 / 美术指导任务卡空、点不开产出 | 看 `subagent_tasks.steps_json` 与 `artifacts_json`；旧任务按名称兜底读 `video_versions` / `library.style_guide`（见 5.171） |
 | 分镜切得很碎 | 上游是否把多章塞成了一场戏；导演提示词是否被改回了「覆盖式拍摄」 |
 | 参考图质检永远不合格 | 判定标准是否把「水印 / 细节数量」也算 FAIL；角色是否戴面具（东亚面孔那条要写例外） |
 | 视觉质检报 `Failed to download image` | 图片 URL 是否失效；改用 base64 data URI |
@@ -4876,6 +4885,16 @@ ruff 绿了之后，「跑测试」又红：`ModuleNotFoundError: No module name
 - **效果**：状态专项 3/3，提案停点专项 3/3，最终 Agent 10/10；提示词质量全量已执行且未通过，报告完整保存。媒体调用 0。
 - **费用**：本轮 Agent 轨迹 8 次运行的模型 token 峰时缓冲折算合计 **¥1.0393**（初始预算：完整提示词评测约 ¥2～5，专项每轮已另行预告）；完整提示词评测 runner 不记录 usage，无法核对其 token 费用，供应商实际账单亦未读取，故不能报告本轮精确实扣。
 - **遗留**：剧组质量 39 个 critical 须单独排障；Agent 尚缺跨轮确认与失败恢复的真实模型案例。全量 `pytest tests -q` 本轮未运行。
+
+### T-91 导演拆解 / 美术指导产出记录与查看入口（2026-12-21，¥0）
+
+- **假设**：这两步的产出一直有落库，问题只是任务卡没有步骤与产物定位；补齐进度回调、artifacts 落库和任务卡产出预览后，历史任务与新任务都能点开查看。
+- **过程**：查真实库 `subagent_tasks`，两条任务 `steps_json=[]`，`result` 只有摘要，产出在 `video_versions`（20 镜）与 `video_style`（7 角色 / 7 场景）；给两个 Agent 加 `on_progress` 并接入任务步骤，`SubAgentTask` 增加 `artifacts` 与 `artifacts_json` 迁移，`TaskCard` 增加导演分镜 / 风格指南产出预览与跳转；新增 `tests/test_task_output_records.py` 4 条；用真实库副本在隔离后端（8765）和 IAB 浏览器复验历史任务与带 artifacts/步骤的新任务两种路径；跑全量测试与前端构建。
+- **发现的问题**：历史任务没有 artifacts，必须按任务名 + 结束时间回退匹配版本；`TaskCard` 完成态有 result 时仍显示「没有留下过程记录」会让用户误以为没产出，改为有内容时隐藏；新任务的步骤与 artifacts 路径需在临时库模拟后才能在同一页面验证。
+- **修改**：见 5.171。
+- **效果**：定向 `test_task_output_records.py` 4 passed、相关 6 个测试文件 133 passed；全量 `pytest tests -q` **1042 passed**（1 warning，Starlette TestClient 弃用）；`npm run build` 通过；真实浏览器验证导演卡展开显示 4 场 / 20 镜按场列表并可跳 `#/works/<pid>/wb/clips`，美术指导卡显示色板/光线/运镜/角色/场景锚；模拟新任务后两张卡都显示步骤列表。未调用任何付费模型。
+- **费用**：¥0。
+- **遗留**：历史任务卡的步骤仍为空（当时没上报，无法回溯）；「去完整素材库查看」打开的是完整素材库浮层的当前作品范围。
 
 ### T-90 事件底线「未落剧本」误报修复（2026-12-21，¥0）
 

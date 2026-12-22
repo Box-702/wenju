@@ -161,6 +161,7 @@ def build_production_graph(
             llm, sub_script, scene_ids=missing_scene_ids,
             adaptation_type=p.adaptation_type,
             visual_style=style.get("visual_style"),
+            on_progress=lambda msg: _report("director", msg),
         )
         if not result.success:
             raise ValueError(f"导演拆解失败：{result.summary}")
@@ -209,6 +210,7 @@ def build_production_graph(
         result = run_art_director(
             llm, script, director_notes="", language=lang,
             visual_style=style_now.get("visual_style"),
+            on_progress=lambda msg: _report("style", msg),
         )
         if not result.success:
             raise ValueError(f"风格指南生成失败：{result.summary}")

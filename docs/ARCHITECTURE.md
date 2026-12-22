@@ -368,7 +368,9 @@ render_skill() 取 SKILL.md 全文 → 拼进 system prompt → llm.chat() 一�
 
 剧组工具（导演拆解 / 美术指导 / 摄影指导 / 参考资产）都是耗时操作，统一由 `SubAgentRunner`
 在后台线程执行，通过 `update_step()` 实时上报进度到前端右栏任务面板；任务起止快照落库
-（`subagent_tasks` 表），重启后历史仍可查询。
+（`subagent_tasks` 表，含 `artifacts_json` 产物定位），重启后历史仍可查询。导演拆解与美术指导
+的 Agent 都接受 `on_progress` 回调；任务卡按 `artifacts`（旧任务按名称兜底）提供「查看镜头方案 /
+查看风格指南」入口，产物本身仍分别存 `video_versions` 与项目 `video_style`。
 
 ### 3.4 不是 Agent 的部分（容易混淆，单独说明）
 

@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Callable
 from typing import Any
 
 from ..domain import Script, StyleGuide
@@ -85,6 +86,7 @@ class ArtDirectorAgent(CrewAgent):
         director_notes: str = "",
         language: str = "zh",
         visual_style: str | None = None,
+        on_progress: Callable[[str], None] | None = None,
         **kwargs: Any,
     ) -> CrewTaskResult:
         """生成视觉风格指南。
@@ -103,9 +105,19 @@ class ArtDirectorAgent(CrewAgent):
         if not self.llm.available:
             return self._fallback(script, visual_style)
 
+        def report(message: str) -> None:
+            if on_progress:
+                try:
+                    on_progress(message)
+                except Exception:  # noqa: BLE001  进度上报失败不能拖垮风格指南
+                    log.debug("美术指导进度上报失败", exc_info=True)
+
+        report("分析剧本与画风")
         user_prompt = self._build_prompt(script, director_notes, visual_style)
         try:
+            report("撰写视觉风格指南")
             raw = self._invoke_json(art_system(language), user_prompt)
+            report("校验视觉锚")
             guide = self._parse_guide(raw, script, visual_style)
             # 画风锚护栏：串味锚带进下游（定妆图/提示词）会一路四不像。
             # 确定性检出 + 有界重跑一次；重跑仍不合格就保留（summary 里如实说）。
@@ -212,8 +224,9 @@ def run_art_director(
     director_notes: str = "",
     language: str = "zh",
     visual_style: str | None = None,
+    on_progress: Callable[[str], None] | None = None,
 ) -> CrewTaskResult:
     """快捷入口：执行美术指导风格指南生成。"""
     agent = ArtDirectorAgent(llm)
     return agent.run(script, director_notes=director_notes, language=language,
-                     visual_style=visual_style)
+                     visual_style=visual_style, on_progress=on_progress)

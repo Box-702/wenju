@@ -89,18 +89,23 @@ def build(ctx: ToolContext) -> list:
                 run_director,
             )
 
+            def _progress(msg: str) -> None:
+                if runner:
+                    runner.update_step(task.id, msg, "running")
+
             style = store.get_video_style(p.id) or {}
             result = run_director(
                 llm, sub,
                 adaptation_type=p.adaptation_type,
                 visual_style=style.get("visual_style"),
+                on_progress=_progress,
             )
             if result.success:
                 # 用**全剧本**重排集号与镜头级地点（子剧本只带本集场景）
                 refine_shot_locations(script, result.data)
                 assign_episodes(result.data, script)
                 shots_data = [shot.model_dump() for bd in result.data for shot in bd.shots]
-                store.create_video_version(
+                vv = store.create_video_version(
                     project_id=p.id,
                     shots=shots_data,
                     source_type="agent",
@@ -109,6 +114,14 @@ def build(ctx: ToolContext) -> list:
                     episode=active,
                 )
                 store.set_version_breakdown(version.id, [bd.model_dump() for bd in result.data])
+                task.artifacts = {
+                    "kind": "breakdown",
+                    "project_id": p.id,
+                    "episode": active,
+                    "video_version_id": vv.id,
+                    "scenes": len(result.data),
+                    "shots": len(shots_data),
+                }
             return result.summary
 
         task_id = runner.start(f"导演拆解·第{active}集", _run, project_id=p.id) if runner else "local"
@@ -134,6 +147,10 @@ def build(ctx: ToolContext) -> list:
             from ...crew.art_director import run_art_director
             from ...crew.dp import language_for
 
+            def _progress(msg: str) -> None:
+                if runner:
+                    runner.update_step(task.id, msg, "running")
+
             # 视觉锚的语言必须与下游提示词构建一致：从已启用的视频 provider 推断。
             lang = "zh"
             try:
@@ -146,6 +163,7 @@ def build(ctx: ToolContext) -> list:
             result = run_art_director(
                 llm, script, director_notes=director_notes, language=lang,
                 visual_style=style_now.get("visual_style"),
+                on_progress=_progress,
             )
             if result.success:
                 # 风格指南（含角色造型 / 环境描述）随项目持久化，是下游视觉锚的唯一来源。
@@ -159,6 +177,12 @@ def build(ctx: ToolContext) -> list:
                 patch.pop("character_looks", None)
                 patch.pop("character_identity_anchors", None)
                 store.merge_video_style(p.id, patch)
+                task.artifacts = {
+                    "kind": "style_guide",
+                    "project_id": p.id,
+                    "characters": len(result.data.character_appearances),
+                    "environments": len(result.data.environment_descriptions),
+                }
             return result.summary
 
         task_id = runner.start("美术指导", _run, project_id=p.id) if runner else "local"

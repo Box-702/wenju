@@ -545,7 +545,7 @@ def review_video_prompt(
     payload: VideoPromptReview,
 ) -> dict[str, Any]:
     """保存并审阅一个镜头的 Prompt，生成新的可回滚视频版本。"""
-    common.get_project(project_id)
+    project = common.get_project(project_id)
     current = deps.store().get_video_version(version_id)
     if current is None or current.project_id != project_id:
         raise HTTPException(404, "视频版本不存在")
@@ -605,7 +605,10 @@ def review_video_prompt(
 
     # 人工改完 prompt 后重跑确定性审计，结论随新版本落库（出厂前双重审计的人工侧）。
     # 传入风格指南的 camera_style，排除「本镜没有的运镜」——风格段每个镜头都带一遍。
-    refresh_prompt_audits(shots, style_context=_style_context(current))
+    # 传 script 让审计拿真实角色名/地点名校对（越轴、场景锚串场）。
+    sv = deps.store().latest_version(project)
+    refresh_prompt_audits(shots, style_context=_style_context(current),
+                          script=sv.script if sv is not None else None)
 
     labels = {
         "approve": "批准镜头提示词",
@@ -649,7 +652,7 @@ def bulk_review_video_prompts(
     payload: VideoPromptBulkReview,
 ) -> dict[str, Any]:
     """批量审阅多个镜头的 Prompt，并生成新的可回滚视频版本。"""
-    common.get_project(project_id)
+    project = common.get_project(project_id)
     current = deps.store().get_video_version(version_id)
     if current is None or current.project_id != project_id:
         raise HTTPException(404, "视频版本不存在")
@@ -668,7 +671,9 @@ def bulk_review_video_prompts(
         shot["prompt_status"] = status
         shot["prompt_review_note"] = payload.note.strip()
     # 批量决策不改 prompt 内容，但也要把全部镜头的审计结论刷新到同一基线。
-    refresh_prompt_audits(shots, style_context=_style_context(current))
+    sv = deps.store().latest_version(project)
+    refresh_prompt_audits(shots, style_context=_style_context(current),
+                          script=sv.script if sv is not None else None)
 
     labels = {
         "approve": "批量批准镜头提示词",

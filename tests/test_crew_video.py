@@ -316,6 +316,67 @@ def test_dp_does_not_add_anchor_for_absent_character():
     assert "人羊" not in prompt, f"无关角色被塞进来了：{prompt}"
 
 
+def test_dp_focus_ignores_offscreen_direction_mention():
+    """「齐夏抬眼看向人羊」里的人是画外目标，不注进本镜人物锚（004_020 实测）。"""
+    script = _script()
+    guide = StyleGuide(
+        character_appearances={"齐夏": "黑色短发、深灰卫衣的年轻男性。", "人羊": "戴山羊头面具的黑西服男人。"},
+        environment_descriptions={"密室": "密闭的方形房间，钨丝灯昏黄。"},
+    )
+    shots = [Shot(
+        id="shot_scene_001_000", scene_id="scene_001", order=0,
+        subject="齐夏抬眼看向人羊，手指一顿", camera=CameraMovement(),
+    )]
+    llm_out = {"scenes": [{"scene_id": "scene_001", "shots": [
+        {"shot_id": "shot_scene_001_000", "characters": ["齐夏", "人羊"],
+         "prompt_body": "齐夏抬眼看向人羊，手指在案面一顿。"},
+    ]}]}
+    prompt = _dp()._apply(shots, llm_out, script, "", guide)[0].video_prompt
+    assert "黑色短发、深灰卫衣的年轻男性" in prompt
+    assert "戴山羊头面具的黑西服男人" not in prompt, f"画外人物被注进了人物锚：{prompt}"
+
+
+def test_dp_removes_static_camera_when_camera_is_moving():
+    """camera=tilt up 时正文里的「固定机位」必须被装配兜底去掉（003_013 实测）。"""
+    from app.domain import CameraMovement as Cam
+
+    script = _script()
+    guide = StyleGuide(
+        character_appearances={"齐夏": "黑色短发。"},
+        environment_descriptions={"密室": "密闭的方形房间。"},
+    )
+    shots = [Shot(
+        id="shot_scene_001_000", scene_id="scene_001", order=0,
+        camera=Cam(type="tilt", direction="up", path="由道具上摇至面孔，让物件先说话"),
+    )]
+    llm_out = {"scenes": [{"scene_id": "scene_001", "shots": [
+        {"shot_id": "shot_scene_001_000", "characters": ["齐夏"],
+         "prompt_body": "仰角约10度，固定机位，镜头由画面下部的金箍棒缓慢向上摇至齐夏面孔。"},
+    ]}]}
+    out = _dp()._apply(shots, llm_out, script, "", guide)[0]
+    assert "固定机位" not in out.video_prompt
+    assert "向上摇" in out.video_prompt
+    assert not any("固定机位与运镜冲突" in i for i in out.prompt_audit)
+
+
+def test_dp_dedupes_short_anchor_clauses_in_body():
+    """正文开头重抄环境锚的短子句（<8 字）也要去掉，不白占正文预算。"""
+    script = _script()
+    guide = StyleGuide(
+        character_appearances={"齐夏": "黑色短发。"},
+        environment_descriptions={"密室": "密闭的方形房间，钨丝灯昏黄，桌面有裂纹。"},
+    )
+    shots = [Shot(id="shot_scene_001_000", scene_id="scene_001", order=0, camera=CameraMovement())]
+    llm_out = {"scenes": [{"scene_id": "scene_001", "shots": [
+        {"shot_id": "shot_scene_001_000", "characters": ["齐夏"],
+         "prompt_body": "钨丝灯昏黄，桌面有裂纹，齐夏翻开卡片。"},
+    ]}]}
+    prompt = _dp()._apply(shots, llm_out, script, "", guide)[0].video_prompt
+    assert prompt.count("钨丝灯昏黄") == 1
+    assert prompt.count("桌面有裂纹") == 1
+    assert "齐夏翻开卡片" in prompt
+
+
 def test_dp_repairs_negations_once_and_keeps_positive_rewrite():
     """提示词里仍有否定句时，要有界修复一轮：只改含否定词的句子。
 
@@ -1537,3 +1598,33 @@ def test_体检把镜头级地点算作已使用():
                 location_id="loc_wall", video_prompt="王生面对白墙。")
     issues = plan_issues(script, [shot.model_dump()], units=[])
     assert not any(i.code == "unused_location" for i in issues)
+
+
+def test_dp_normalizes_llm_written_voice_block_and_period():
+    """LLM 会把音色锚自己抄进正文且漏句号；装配层应删掉副本、按固定格式重注。"""
+    script = _script()
+    guide = StyleGuide(
+        character_appearances={"齐夏": "黑色短发。"},
+        environment_descriptions={"密室": "密闭的方形房间。"},
+    )
+    shots = [Shot(
+        id="shot_scene_001_000", scene_id="scene_001", order=0,
+        camera=CameraMovement(), dialogue_ref="beat_001",
+    )]
+    block = "青年男声，音色清亮偏青涩；语速自然偏快"
+    llm_out = {"scenes": [{"scene_id": "scene_001", "shots": [
+        {"shot_id": "shot_scene_001_000", "characters": ["齐夏"],
+         "prompt_body": (
+             "齐夏说话：「我们立刻出发！」。齐夏的嗓音：" + block
+             + "齐夏转身走向门口。"
+         )},
+    ]}]}
+    from app.domain import ScriptBeat
+    script.scenes[0].beats = [
+        ScriptBeat(id="beat_001", type="dialogue", speaker="char_a", line="我们立刻出发！")
+    ]
+    out = _dp()._apply(shots, llm_out, script, "", guide, voice_blocks={"char_a": block})[0]
+    prompt = out.video_prompt
+    assert f"齐夏的嗓音：{block}。" in prompt
+    assert prompt.count(f"齐夏的嗓音：{block}") == 1
+    assert f"{block}齐夏" not in prompt

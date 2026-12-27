@@ -361,8 +361,8 @@ function onInput(e) {
 
 <template>
   <div class="cc" @click="closeMenu">
-    <section v-if="active" class="cc-queue" aria-label="回复和待发消息">
-      <div class="cc-current">
+    <section v-if="active || waiting.length" class="cc-queue" aria-label="回复和待发消息">
+      <div v-if="active" class="cc-current">
         <span role="status">
           {{ active.stopping ? '正在停止当前回复…' : active.guide ? '正在按引导回复' : '正在回复' }}
           <template v-if="waiting.length"> · {{ waiting.length }} 条待发</template>
@@ -370,11 +370,17 @@ function onInput(e) {
         <button type="button" :disabled="active.stopping || queueBusy"
           @click="queueAction(stopActiveChatTurn)">停止回复</button>
       </div>
+      <div v-else class="cc-current">
+        <span role="status">
+          {{ store.chatQueue.waiting_for_choice ? '确认卡拍板后继续' : '正在处理待发消息' }}
+          · {{ waiting.length }} 条待发
+        </span>
+      </div>
       <ol v-if="waiting.length" class="cc-waiting" aria-label="待发消息">
         <li v-for="item in waiting" :key="item.id">
           <span class="cc-order">{{ item.guide ? '引导' : item.position }}</span>
           <span class="cc-preview" :title="item.message">{{ item.message || '图片' }}<template v-if="item.image_count"> · {{ item.image_count }} 张图</template></span>
-          <button v-if="!item.guide && !active.stopping" type="button" :disabled="queueBusy"
+          <button v-if="active && !item.guide && !active.stopping" type="button" :disabled="queueBusy"
             title="停止当前回复，优先处理这条消息" @click="queueAction(guideQueuedMessage, item.id)">改为引导</button>
           <button type="button" :disabled="queueBusy" :title="item.guide ? '撤回这条引导，当前回复仍会停止' : '撤回待发消息'"
             @click="queueAction(withdrawQueuedMessage, item.id)">撤回</button>

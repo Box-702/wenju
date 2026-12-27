@@ -31,6 +31,28 @@ from ..store import Store
 
 log = logging.getLogger(__name__)
 
+
+def _voice_blocks_for_dp(store, project, script, style_data) -> dict[str, str]:
+    """提示词阶段用的固定音色块（D-120 描述驱动音画同生）。失败不阻断提示词。"""
+    try:
+        from ..crew.dp import language_for
+        from ..media.audio_design import build_voice_blocks
+        from ..media.casting import cast_and_persist
+
+        target_provider = ""
+        try:
+            rows = [r for r in store.list_api_providers(kind="video") if r.enabled]
+            if rows:
+                target_provider = rows[0].name
+        except Exception:  # noqa: BLE001
+            pass
+        language = language_for(target_provider, getattr(script, "language", ""))
+        cast = cast_and_persist(store, project.id, script)
+        return build_voice_blocks(script, style_data or {}, cast=cast, language=language)
+    except Exception as exc:  # noqa: BLE001
+        log.warning("音色块生成失败（忽略，提示词仍按纯描述生成）：%s", exc)
+        return {}
+
 # 阶段名（状态机与进度上报共用，顺序即执行顺序）。
 STAGES = ("script", "director", "style", "refs", "prompts")
 
@@ -198,6 +220,8 @@ def build_production_graph(
             }
         from ..crew.art_director import run_art_director
         from ..crew.dp import language_for
+        from ..crew.lighting import lighting_notes_for_art, reconcile_director_lighting
+        from ..domain import SceneBreakdown
 
         # 视觉锚语言与下游提示词一致：从已启用的视频 provider 推断。
         lang = "zh"
@@ -207,8 +231,10 @@ def build_production_graph(
                 lang = language_for(rows[0].name, script.language)
         except Exception:  # noqa: BLE001
             pass
+        bd_raw = store.get_version_breakdown(version.id) or []
+        bds = [SceneBreakdown.model_validate(b) for b in bd_raw if isinstance(b, dict)]
         result = run_art_director(
-            llm, script, director_notes="", language=lang,
+            llm, script, director_notes=lighting_notes_for_art(bds), language=lang,
             visual_style=style_now.get("visual_style"),
             on_progress=lambda msg: _report("style", msg),
         )
@@ -222,6 +248,11 @@ def build_production_graph(
         patch.pop("character_looks", None)
         patch.pop("character_identity_anchors", None)
         store.merge_video_style(p.id, patch)
+        if bds:
+            fixed = reconcile_director_lighting(bds, result.data)
+            if fixed:
+                store.set_version_breakdown(version.id, [bd.model_dump() for bd in bds])
+                _report("style", f"光源对账：{fixed} 个镜头的光源已跟风格指南统一")
         _report("style", f"风格指南完成：{len(result.data.character_appearances)} 人物锚 / "
                          f"{len(result.data.environment_descriptions)} 环境锚")
         return {
@@ -267,7 +298,8 @@ def build_production_graph(
         from ..media.refs import build_reference_assets
 
         refs = build_reference_assets(
-            script, guide, entities=missing, on_progress=lambda m: _report("refs", m)
+            script, guide, entities=missing, on_progress=lambda m: _report("refs", m),
+            store=store, project_id=p.id,
         )
         from ..media.looks import register_generated_images
         store.merge_video_style(p.id, register_generated_images(store.get_video_style(p.id) or {}, script, refs))
@@ -335,6 +367,7 @@ def build_production_graph(
             llm, script, breakdowns=bds, style_guide=sg,
             target_provider=target_provider, provider_label=provider_label,
             max_duration=max_duration,
+            voice_blocks=_voice_blocks_for_dp(store, p, script, style_data),
         )
         if not result.success:
             raise ValueError(f"提示词生成失败：{result.summary}")

@@ -18,6 +18,9 @@ const props = defineProps({
 
 const questions = computed(() => props.payload.questions || [])
 const pending = computed(() => (props.payload.status || 'pending') === 'pending')
+const statusLabel = computed(() => ({
+  pending: '待你拍板', confirmed: '已确认', expired: '已失效', cancelled: '已取消',
+}[props.payload.status || 'pending'] || '已处理'))
 
 // 每题一个 Set(选项 id)：radio 题点选即替换，multi 题勾选增删
 const picked = reactive(new Map())
@@ -67,7 +70,7 @@ async function confirm() {
       <span class="oc-title">确认方向 · {{ payload.title || '下一步' }}</span>
       <span class="oc-badge" :class="pending ? 'wait' : 'ok'">
         <AppIcon :name="pending ? 'info' : 'check'" />
-        {{ pending ? '待你拍板' : '已确认' }}
+        {{ statusLabel }}
       </span>
     </div>
 
@@ -106,7 +109,7 @@ async function confirm() {
       >
         <AppIcon name="check" /> {{ busy ? '提交中…' : '确认' }}
       </button>
-      <span v-else class="oc-done">已按你的选择推进</span>
+      <span v-else class="oc-done">{{ payload.status === 'confirmed' ? '已按你的选择推进' : '这张确认卡已失效' }}</span>
       <span v-if="pending" class="oc-hint">拍板前 Agent 不会继续推进</span>
     </div>
   </div>

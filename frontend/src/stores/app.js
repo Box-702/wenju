@@ -1373,19 +1373,44 @@ export async function loadOverview() {
   } catch { store.overview = null }
 }
 
-/** 提交视频生成任务。 */
+/** 用户手动点「生成样片/生成成片/重出」时：当前提示词若还没批准，先按当前原文
+ *  自动批准再提交。硬闸门（批准 + 确认卡）只约束 Agent 环节；用户自己在界面里
+ *  两个确认步骤已经表达了「就按这条出」，不该再逼用户先去点一次「批准」。
+ *  返回提交用的 (prompt, version_id)。 */
+async function approveForManualSubmit(target) {
+  const prompt = submitPromptOf(target)
+  if (!prompt) return null
+  if (target.prompt_status === 'approved' || !store.videoVersionId) {
+    return { prompt, versionId: store.videoVersionId }
+  }
+  try {
+    const r = await api(
+      `/projects/${store.pid}/video-versions/${store.videoVersionId}/shots/${encodeURIComponent(target.id)}/prompt`,
+      'PUT',
+      {
+        prompt,
+        decision: 'approve',
+        note: '用户手动提交出片，按当前提示词自动批准',
+        reference_asset_ids: [...(target.reference_asset_ids || [])],
+      },
+    )
+    await loadShots()
+    return { prompt, versionId: r.version_id || store.videoVersionId }
+  } catch (e) {
+    notify(`自动批准当前提示词失败：${e.message}`, 'error')
+    return null
+  }
+}
+
+/** 提交视频生成任务（用户手动操作；未批准时自动按当前提示词批准后提交）。 */
 export async function submitVideoJob(shot) {
   if (!store.pid || !shot) return
   // 镜头组的机位不能单独出片——组是一条视频里的几个切镜，逐机位提交会把
   // 一段戏生成 N 遍（N 倍计费）。统一投组头。
   const target = groupHeadOf(shot) || shot
-  const prompt = submitPromptOf(target)
-  if (!prompt) return
-  if (target.prompt_status !== 'approved') {
-    notify('请先编辑并批准这个镜头的 Prompt', 'info')
-    openPromptEditor(target)
-    return
-  }
+  const approved = await approveForManualSubmit(target)
+  if (!approved) return
+  const { prompt, versionId } = approved
   // 视频生成固定走 MiniMax；模型名取设置里配置的，缺省 H3
   let provider = 'minimax'
   let model = 'MiniMax-H3'
@@ -1405,7 +1430,7 @@ export async function submitVideoJob(shot) {
       provider,
       model,
       prompt,
-      version_id: store.videoVersionId,
+      version_id: versionId,
       params: { aspect_ratio: store.videoAspect || null },
     })
     notify(`视频任务已提交：${target.subject || target.id}`, 'ok')
@@ -1417,12 +1442,25 @@ export async function submitVideoJob(shot) {
 }
 
 /** 单镜重出片（工作台「重新生成」按钮，B1 后端）。
- *  组内任何机位都能发起，服务端归到组头投整段；返回 note 说明实际重出的是哪条。 */
-export async function rerollShot(shotId) {
-  if (!store.pid || !shotId) return null
+ *  组内任何机位都能发起，服务端归到组头投整段；返回 note 说明实际重出的是哪条。
+ *  用户手动点击同样视为批准当前提示词（Agent 侧仍需确认卡）。 */
+export async function rerollShot(shotOrId) {
+  if (!store.pid || !shotOrId) return null
+  const shotId = typeof shotOrId === 'string' ? shotOrId : shotOrId.id
+  const shot = typeof shotOrId === 'string'
+    ? (store.shots || []).find(s => s.id === shotId)
+    : shotOrId
+  let versionId = store.videoVersionId
+  if (shot && shot.prompt_status !== 'approved') {
+    const target = groupHeadOf(shot) || shot
+    const approved = await approveForManualSubmit(target)
+    if (!approved) return null
+    versionId = approved.versionId
+  }
   try {
+    const qs = versionId ? `?version_id=${encodeURIComponent(versionId)}` : ''
     const r = await api(
-      `/projects/${store.pid}/video/shots/${encodeURIComponent(shotId)}/reroll`,
+      `/projects/${store.pid}/video/shots/${encodeURIComponent(shotId)}/reroll${qs}`,
       'POST',
     )
     notify(r.reused ? r.note || '已有在途任务，复用' : r.note || '已提交重出片', 'ok')
@@ -1727,18 +1765,14 @@ export function closeVideo() {
 }
 
 /** 提交「样片」：低分辨率（480P）快速验证运镜/人物/台词是否到位，比成片便宜快。
- *  即梦片段卡的「生成样片」就是这个——先样片满意再出成片。
- *  闸门与 submitVideoJob 一致（必须已批准），只把分辨率钉到 480P。 */
+ *  用户手动点击时未批准的提示词自动按当前原文批准后再提交（Agent 侧确认卡不变），
+ *  只把分辨率钉到 480P。 */
 export async function submitSampleVideo(shot) {
   if (!store.pid || !shot) return
   const target = groupHeadOf(shot) || shot
-  const prompt = submitPromptOf(target)
-  if (!prompt) { notify('这个片段还没有提示词', 'info'); return }
-  if (target.prompt_status !== 'approved') {
-    notify('请先编辑并批准这个片段的提示词', 'info')
-    openPromptEditor(target)
-    return
-  }
+  const approved = await approveForManualSubmit(target)
+  if (!approved) { notify('这个片段还没有提示词', 'info'); return }
+  const { prompt, versionId } = approved
   let provider = 'minimax'
   let model = 'MiniMax-H3'
   try {
@@ -1749,7 +1783,7 @@ export async function submitSampleVideo(shot) {
   try {
     const job = await api(`/projects/${store.pid}/video/generate`, 'POST', {
       shot_id: target.id, provider, model, prompt,
-      version_id: store.videoVersionId,
+      version_id: versionId,
       params: { aspect_ratio: store.videoAspect || null, resolution: '480P' },
     })
     notify(`样片已提交（480P 快速验证）：${target.subject || target.id}`, 'ok')

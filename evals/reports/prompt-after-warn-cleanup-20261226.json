@@ -1,0 +1,246 @@
+{
+  "meta": {
+    "generated_at": "2026-12-26T15:05:51+00:00",
+    "git_sha": "92fde53",
+    "git_dirty": true,
+    "case_set_sha": "abcb8dd42d1f",
+    "rubric_sha": "30aa91c2d6ce",
+    "kind": "prompt"
+  },
+  "provider": "minimax",
+  "model": "deepseek-flash",
+  "cases": 11,
+  "critical_total": 0,
+  "warn_total": 8,
+  "blocked_total": 0,
+  "failed_total": 0,
+  "judge_average": null,
+  "passed": true,
+  "by_rule": {
+    "DPT-06": 4,
+    "DIR-09": 3,
+    "DIR-03": 1
+  },
+  "avg_dims": {},
+  "results": [
+    {
+      "case": "single_pressure",
+      "name": "单人压迫戏",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 12,
+      "critical": 0,
+      "warn": 0,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [],
+      "judge": []
+    },
+    {
+      "case": "dialogue_tension",
+      "name": "对峙对话戏",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 13,
+      "critical": 0,
+      "warn": 1,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-09",
+          "severity": "warn",
+          "where": "scene_001",
+          "message": "这场戏切了 13 镜，过碎（切碎 = 不连贯 + 更贵），建议合并"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "contact_action",
+      "name": "接触动作戏",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 13,
+      "critical": 0,
+      "warn": 2,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_012",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-09",
+          "severity": "warn",
+          "where": "scene_001",
+          "message": "这场戏切了 13 镜，过碎（切碎 = 不连贯 + 更贵），建议合并"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "crowd_background",
+      "name": "公共场合群戏",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 9,
+      "critical": 0,
+      "warn": 0,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [],
+      "judge": []
+    },
+    {
+      "case": "two_scenes_chain",
+      "name": "两场戏 + 接力",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "首次出现 critical，复跑后消失（判为抖动，不计入失败）",
+      "shots": 10,
+      "critical": 0,
+      "warn": 0,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [],
+      "judge": []
+    },
+    {
+      "case": "emotion_flip",
+      "name": "情绪骤变",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 11,
+      "critical": 0,
+      "warn": 1,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DPT-06",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_000",
+          "message": "疑似一镜多运镜（推进、横移）：一镜只保留一种主要运动"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "object_carry",
+      "name": "物件承担戏剧",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 8,
+      "critical": 0,
+      "warn": 0,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [],
+      "judge": []
+    },
+    {
+      "case": "chain_action",
+      "name": "连续动作链",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 10,
+      "critical": 0,
+      "warn": 0,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [],
+      "judge": []
+    },
+    {
+      "case": "night_exterior",
+      "name": "室外夜景",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 10,
+      "critical": 0,
+      "warn": 1,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DPT-06",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_002",
+          "message": "疑似一镜多运镜（横移、跟随）：一镜只保留一种主要运动"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "slow_threat",
+      "name": "慢节奏威胁",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 14,
+      "critical": 0,
+      "warn": 2,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-09",
+          "severity": "warn",
+          "where": "scene_001",
+          "message": "这场戏切了 14 镜，过碎（切碎 = 不连贯 + 更贵），建议合并"
+        },
+        {
+          "rule": "DPT-06",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_001",
+          "message": "疑似一镜多运镜（后拉、拉远）：一镜只保留一种主要运动"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "money_group",
+      "name": "排钱多机位戏",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 6,
+      "critical": 0,
+      "warn": 1,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DPT-06",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_002",
+          "message": "疑似一镜多运镜（后拉、拉远）：一镜只保留一种主要运动"
+        }
+      ],
+      "judge": []
+    }
+  ]
+}

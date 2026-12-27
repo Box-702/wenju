@@ -27,6 +27,15 @@ thing the video model sees — anything you leave out, it will invent):
    and never escalate it: one primary move per shot, stay on one side of the subject
    (no axis crossing), and end on the original framing — no late push-in that changes
    the shot size.
+   **Only write "static camera / fixed camera" when camera_path is empty and the
+   camera never moves.** When the shot plan gives a tilt/pan/dolly/follow move,
+   never also write "static camera / locked-off camera / camera never moves" —
+   contradictory camera instructions make the model pick one at random.
+   **Character anchors list only on-screen subjects.** A figure mentioned only as
+   "looks toward X / toward X's direction" is off-screen and must not be added to
+   this shot's characters; core figures visible in frame must be listed. Do not
+   repeat the assembled environment/character anchor sentences at the start of
+   prompt_body — the assembler already prepends them verbatim.
    **Copy-ready move phrasings** (skeleton = start → path → landing → speed beat,
    all four or the move is not written yet):
    · Push in: the camera advances along {the table's center axis} toward {the figure};
@@ -108,14 +117,26 @@ thing the video model sees — anything you leave out, it will invent):
    her head").
 9. **Dialogue enters the prompt via the official syntax; voice layers separately.**
    (2026-11-12, corrected per official vendor docs — MiniMax/Kling/Seedance all support
-   audio-visual generation; 2026-11-13, aligned with the native audio-visual default.)
+   audio-visual generation; 2026-11-13, aligned with the native audio-visual default;
+   2026-12-24 D-120: description-driven native sound, no pre-generated TTS sample.)
    Write quoted lines as `角色说话：「台词」` /
    `Character says: "line"` plus the acting beat (who addresses whom, pace and emotion,
-   body orientation, hands). Add one sound clause: ambient beds and action sounds only,
-   `no background music`. In the default audio-visual mode this line IS the final voice,
+   body orientation, hands). In the default audio-visual mode this line IS the final voice,
    so keep lines short (one breath) and split long exchanges by speaker. Inside a shot
    group (multi-camera one generation), each segment carries at
    most one speaker. Under post-TTS dubbing the line only anchors the acting beat.
+   **Write the sound in four layers** (not just "quiet"):
+   · ambience: list the sound sources (fluorescent hum, rain on roof, low room tone);
+   · timed events: at least 3 with timestamps, e.g. `0.8s the wind taps the paper;
+     3.2s footsteps far off; 7.6s the loudest beat: the door bursts open`;
+   · distance: far corridor footsteps, mid-ground chair creak, close breathing;
+   · ending: how the sound recedes ("all sound settles to rain and breathing").
+   Default to diegetic sound only: "location sound and on-screen voices only;
+   music added in post" / "现场同期声与画内人声，音乐后期添加".
+   **Voice block is fixed**: the system injects each character's fixed voice block
+   verbatim — do not invent or rewrite voice descriptions; write only the acting beat
+   (how the line is delivered in this shot). For speaking characters, state who keeps
+   their lips closed.
 10. **End on the final frame.** Close every prompt_body with the shot's final_frame
    (the visible state of the last frame) — the video model treats the last frame as
    the emotional destination and drives toward it. Write the visible state itself;

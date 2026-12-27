@@ -39,6 +39,7 @@ class CharacterChange(BaseModel):
     image: str | None = None
     note: str | None = None        # 画面要求（拼进定妆照 prompt）
     voice_note: str | None = None   # 声音描述（克隆音色时的参考文本）
+    reference_audio: str | None = None  # 用户传入的参考音频素材 id（空串=清除，D-121）
 
 
 class LocationChange(BaseModel):
@@ -131,6 +132,7 @@ def generate_location_state_image(project_id: str, state_id: str) -> dict[str, A
             entities=[state["location_id"]], regenerate=True,
             location_state_ids=[state_id],
             on_progress=lambda m: runner.update_step(task.id, m, "running"),
+            store=store, project_id=project_id,
         )
         url = refs.get(state_id)
         if not url:
@@ -318,7 +320,8 @@ def generate_look_image(project_id: str, look_id: str) -> dict[str, Any]:
         guide_data["character_appearances"] = {cid: look["description"]}
         refs = build_reference_assets(script, StyleGuide.model_validate(guide_data),
                                       entities=[cid], regenerate=True, look_ids=[look_id],
-                                      on_progress=lambda m: runner.update_step(task.id, m, "running"))
+                                      on_progress=lambda m: runner.update_step(task.id, m, "running"),
+                                      store=store, project_id=project_id)
         url = refs.get(look_id)
         if not url:
             raise ValueError("没有生成造型图片")
@@ -584,11 +587,30 @@ def patch_library(project_id: str, payload: LibraryPatch) -> dict[str, Any]:
     project = common.get_project(project_id)
     script = _script_of(store, project, None)
 
+    chars_patch: dict[str, dict[str, Any]] = {}
+    for name, ch in payload.characters.items():
+        data = ch.model_dump(exclude_none=True)
+        if "reference_audio" in data:
+            ref = str(data.get("reference_audio") or "").strip()
+            if ref:
+                asset = store.get_asset(ref)
+                if asset is None:
+                    raise HTTPException(404, "参考音频素材不存在")
+                if asset.project_id != project.id:
+                    raise HTTPException(400, "参考音频不属于本项目")
+                if asset.kind != "audio":
+                    raise HTTPException(400, "参考音频必须是一段音频素材")
+                dur = getattr(asset, "duration_sec", None)
+                if dur is not None and not (2.0 <= float(dur) <= 15.0):
+                    raise HTTPException(400, f"参考音频时长 {float(dur):.1f} 秒，需在 2–15 秒之间")
+                data["reference_audio"] = {
+                    "asset_id": asset.id, "url": asset.url, "name": asset.name or "",
+                }
+            else:
+                data["reference_audio"] = ""
+        chars_patch[name] = data
     patch = {
-        "characters": {
-            name: ch.model_dump(exclude_none=True)
-            for name, ch in payload.characters.items()
-        },
+        "characters": chars_patch,
         "locations": {
             name: loc.model_dump(exclude_none=True)
             for name, loc in payload.locations.items()
@@ -604,6 +626,9 @@ def patch_library(project_id: str, payload: LibraryPatch) -> dict[str, Any]:
         if ch.voice_id:
             log.info("资产库：%s 的音色指定为 %s（%s）", name,
                      ch.voice_id, VOICE_LABELS.get(ch.voice_id, ch.voice_id))
+        if ch.reference_audio is not None:
+            log.info("资产库：%s 的参考音频%s", name,
+                     f"设为 {ch.reference_audio}" if ch.reference_audio else "已清除")
     return build_library(script, merged, visual_style=merged.get("visual_style"),
                          voice_pool=_voice_pool(store, merged.get("visual_style")))
 

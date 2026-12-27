@@ -88,6 +88,8 @@ def build_library(
     genders = dict(style.get(GENDER_KEY) or {})
     # 用户克隆出来的音色没有内置名字，显示自己起的那个
     voice_labels = dict(style.get("voice_labels") or {})
+    # 用户给角色传入的参考音频（D-121）
+    voice_references = dict(style.get("voice_references") or {})
     # 用户写的画面要求 / 声音描述
     art_notes, voice_notes = user_notes(style)
 
@@ -118,6 +120,15 @@ def build_library(
         if m.char_id:
             item["note"] = art_notes.get(m.char_id, "")
             item["voice_note"] = voice_notes.get(m.char_id, "")
+            ref = voice_references.get(m.char_id)
+            ref_url = str(ref.get("url") or "") if isinstance(ref, dict) else (
+                str(ref) if isinstance(ref, str) and str(ref).startswith(("/api/", "http")) else ""
+            )
+            item["reference_audio"] = {
+                "asset_id": str(ref.get("asset_id") or "") if isinstance(ref, dict) else "",
+                "url": ref_url,
+                "name": str(ref.get("name") or "") if isinstance(ref, dict) else "",
+            } if ref_url else None
             item["looks"] = [v for v in looks.values() if v.get("character_id") == m.char_id]
             base = looks.get(base_id(m.char_id))
             if base:
@@ -242,6 +253,7 @@ def apply_library_patch(
     # 用户写的两份要求
     art_notes = dict(merged.get("asset_notes") or {})
     voice_notes = dict(merged.get("voice_notes") or {})
+    voice_refs = dict(merged.get("voice_references") or {})
 
     for name, change in (patch.get("characters") or {}).items():
         if not isinstance(change, dict):
@@ -293,6 +305,29 @@ def apply_library_patch(
                 voice_notes[k] = n
             else:
                 voice_notes.pop(k, None)
+        if "reference_audio" in change:
+            # D-121：用户传入的角色参考音频（资产 {asset_id,url,name} 或 URL），空串=清除
+            val = change.get("reference_audio")
+            if isinstance(val, dict):
+                url = str(val.get("url") or "").strip()
+                if url:
+                    voice_refs[k] = {
+                        "asset_id": str(val.get("asset_id") or "").strip(),
+                        "url": url,
+                        "name": str(val.get("name") or "").strip(),
+                    }
+                else:
+                    voice_refs.pop(k, None)
+            else:
+                raw = str(val or "").strip()
+                if raw:
+                    voice_refs[k] = (
+                        {"asset_id": "", "url": raw, "name": ""}
+                        if raw.startswith(("/api/", "http://", "https://", "data:"))
+                        else {"asset_id": raw, "url": "", "name": ""}
+                    )
+                else:
+                    voice_refs.pop(k, None)
 
     descs = dict(merged.get("environment_descriptions") or {})
     for name, change in (patch.get("locations") or {}).items():
@@ -320,4 +355,5 @@ def apply_library_patch(
     merged[GENDER_KEY] = genders
     merged["asset_notes"] = art_notes
     merged["voice_notes"] = voice_notes
+    merged["voice_references"] = voice_refs
     return merged

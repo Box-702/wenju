@@ -99,8 +99,29 @@ class TurnQueue:
             self._start_next(turn.thread)
             return self._view(turn)
 
+    def _pending_choice_for(self, thread: str, turn: Turn) -> bool:
+        """这条会话是否挂着未拍板的确认卡——拍板前不放排队消息进下一轮。
+
+        发卡那轮结束时如果队列里还有用户抢先发的消息，直接 `_start_next`
+        会让它在确认前又跑一轮，模型看到卡还没拍板会再发一张（重复确认卡）。
+        查询失败按放行处理，不能因为兜底查询把整个队列卡死。
+        """
+        store = self.store
+        if store is None or not hasattr(store, "has_pending_choice"):
+            return False
+        conversation = turn.conversation_id or (
+            "" if thread == conductor.GLOBAL_THREAD else thread
+        )
+        try:
+            return bool(store.has_pending_choice(turn.project_id, conversation))
+        except Exception:  # noqa: BLE001
+            return False
+
     def _start_next(self, thread: str) -> None:
         if thread in self.active or not self.waiting.get(thread):
+            return
+        head = self.turns[self.waiting[thread][0]]
+        if self._pending_choice_for(thread, head):
             return
         turn_id = self.waiting[thread].popleft()
         turn = self.turns[turn_id]
@@ -108,6 +129,11 @@ class TurnQueue:
         self.active[thread] = turn_id
         self._bump(thread)
         Thread(target=self._run, args=(turn,), daemon=True, name=f"chat-{thread}").start()
+
+    def resume(self, thread: str) -> None:
+        """确认卡拍板 / 取消后放行因等待确认而停在队列里的下一条消息。"""
+        with self.lock:
+            self._start_next(thread)
 
     def _run(self, turn: Turn) -> None:
         # Legacy /chat callers still share the same conversation lock.
@@ -172,8 +198,13 @@ class TurnQueue:
     def status(self, thread: str) -> dict[str, Any]:
         with self.lock:
             active_id = self.active.get(thread)
+            waiting_ids = list(self.waiting.get(thread, ()))
+            waiting = [self._view(self.turns[tid]) for tid in waiting_ids]
+            held = bool(waiting) and not active_id and self._pending_choice_for(
+                thread, self.turns[waiting_ids[0]]
+            )
             return {"active": self._view(self.turns[active_id]) if active_id else None,
-                    "waiting": [self._view(self.turns[tid]) for tid in self.waiting.get(thread, ())],
+                    "waiting": waiting, "waiting_for_choice": held,
                     "capacity": 5, "revision": self.revisions.get(thread, 0)}
 
     def events(self, thread: str, turn_id: str, after: int = 0) -> dict[str, Any] | None:

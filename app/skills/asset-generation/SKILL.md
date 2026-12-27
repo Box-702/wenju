@@ -73,6 +73,10 @@ audience: main
   要人来定；不满意就让他说「掌柜的重生成，要凶一点」，用 notes 带要求重跑那一个。
 - 定妆照或场景状态生成后提醒：需要在场次或镜头上选择该版本，未选择不会自动替换已有基础图。
 - 音色生成后提醒：之后配音就用它，可以在资产库里试听或换。
+- **用户传入参考音频**：用户想用自己的录音/样本作为角色音色参考时，先确认音频已上传到资产库
+  （`list_assets(project_id, kind="audio")` 查 id，2–15 秒），再用
+  `set_voice_reference(project_id, character, asset_id)` 绑定；出片时会优先作为参考音色发给视频模型。
+  传空 `asset_id` 可清除、回到默认的描述驱动音色。不需要调用 TTS，也不扣生成费用。
 
 ## 硬规矩
 
@@ -90,5 +94,6 @@ audience: main
 `generate_reference_assets` · `create_location_state` · `select_location_state` · `list_generation_models` · `clone_voice` · `list_assets` ·
 `search_assets`（按名字/类型搜素材，返回带 id 的条目）·
 `save_asset`（把某个图片素材存成某个角色/场景的定妆照/场景图）·
+`set_voice_reference`（给角色绑定/清除用户传入的参考音频；出片时优先作为参考音色发给视频模型，不传 asset_id 即清除）·
 `attach_asset`（把素材挂到镜头上，当参考锚）·
 `get_status` · `load_skill`

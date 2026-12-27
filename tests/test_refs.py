@@ -123,6 +123,41 @@ def _script_with(scene_chars: list[str]) -> Script:
     )
 
 
+def test_generated_image_persisted_locally_instead_of_remote_url():
+    """生成图必须下载入库转本地回放地址，不能存厂商会过期的临时 URL。"""
+    import base64
+
+    from app.media.refs import _persist_generated_image
+
+    class Store:
+        def __init__(self):
+            self.assets = []
+
+        def add_asset(self, project_id, **kw):
+            self.assets.append(kw)
+            return kw
+
+    st = Store()
+    data_url = "data:image/png;base64," + base64.b64encode(b"PNGDATA").decode()
+    url = _persist_generated_image(st, "p", data_url, "角色·齐夏")
+    assert url.startswith("/api/assets/file/asset_")
+    assert len(st.assets) == 1
+    a = st.assets[0]
+    assert a["kind"] == "image" and a["source"] == "generation"
+    assert a["content"] == b"PNGDATA"
+    assert a["name"].endswith(".png") and "角色·齐夏" in a["name"]
+
+
+def test_persist_failure_falls_back_to_original_url():
+    from app.media.refs import _persist_generated_image
+
+    class BadStore:
+        def add_asset(self, *a, **kw):
+            raise RuntimeError("db down")
+
+    assert _persist_generated_image(BadStore(), "p", "http://x/a.jpg", "k") == "http://x/a.jpg"
+
+
 def test_apply_reference_images_maps_env_and_characters():
     script = _script_with(["char_a", "char_b"])
     refs = {"密室": "http://env", "齐夏": "http://a", "人羊": "http://b"}

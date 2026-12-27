@@ -150,6 +150,25 @@ def test_资产库指定的性别能纠正错误推断():
     assert gender_of_voice(cast.voices["掌柜"]) == "female"
 
 
+def test_明确性别与指定音色冲突时给出告警():
+    """脚本已标女性却持久化了男声：不能静默，必须告警提醒核对（2026-12-26 观音事件）。"""
+    script = _script([
+        {"id": "char_001", "name": "观音", "gender": "female"},
+        {"id": "char_002", "name": "玉帝", "gender": "male"},
+    ])
+    cast = cast_script(script, casting={"观音": "male-qn-badao", "玉帝": "male-qn-daxuesheng"})
+    assert any("观音" in w and "女" in w for w in cast.warnings), cast.warnings
+    # 显式音色仍保留最高优先级（不偷偷改用户指定的音色）
+    assert cast.voices["观音"] == "male-qn-badao"
+
+
+def test_故事圣经人物契约接受性别字段():
+    from app.pipeline.generation import _CharacterIn
+
+    c = _CharacterIn.model_validate({"name": "观音", "role": "supporting", "gender": "female"})
+    assert c.gender == "female"
+
+
 def test_按_id_也能取到音色():
     """剧本节拍的 speaker 存的是 char_id，两种键都必须是通的。"""
     script = _script(_KONGYIJI_CAST)

@@ -2994,6 +2994,28 @@ ruff 绿了之后，「跑测试」又红：`ModuleNotFoundError: No module name
 - **解法**：① `DirectorAgent.run` / `ArtDirectorAgent.run` 增加可选 `on_progress` 回调，沿 `run_director` / `run_art_director` 透传，在拆分批次、连续性校验、时长运镜闸门、风格分析/撰写/校验处上报步骤；剧组工具与生产流水线接入 `runner.update_step`。② `SubAgentTask` 增加 `artifacts` 并落库到 `subagent_tasks.artifacts_json`（老库启动补列）；导演任务记录 `video_version_id / scenes / shots`，美术指导记录 `style_guide` 标记。③ `TaskCard.vue` 在完成后显示「查看镜头方案 / 查看风格指南」，就地展开分镜按场分组列表（含景别/时长/主体）或色板/光线/运镜/角色造型/环境锚，并提供「去分镜页查看 / 去完整素材库查看」；旧任务没有 artifacts 时按任务名与结束时间匹配已有版本/项目数据兜底；有摘要文本时不再显示「没有留下过程记录」。
 - **涉及文件**：`app/crew/director.py` · `app/crew/art_director.py` · `app/chat/tools/crew.py` · `app/agent/production.py` · `app/agent/tasks.py` · `app/store.py` · `frontend/src/components/TaskCard.vue` · `tests/test_task_output_records.py`。
 
+### 5.172 自动记忆写入例行批准噪音、重复且不可溯源（2026-12-22）
+
+- **症状**：本机库 5 条记忆里 4 条 auto 有 3 条是重复的「批准了 N 个镜头——可以出片」例行操作日志（同一作品 11-12/11-13 连写 3 次）；自动记忆只有 `source=auto`，查不到来自哪次批准或确认卡；相同确认内容重复写入；`recall` 超过 20 条静默只给前 20 条。
+- **根因**：`_handle_approval_confirm` 把 DB 已能推导的例行批准当长期记忆写；`Memory` 没有来源引用与更新时间；`add_memory` 无去重；`recall` 截断无提示。
+- **解法**：去掉批准自动写记忆；确认卡拍板保留并带 `source_ref={"choice_id": ...}`，审阅接受/拒绝带 `source_ref={"agent_run_id": ..., "action": ...}`；`memories` 表增加 `source_ref_json`/`updated_at`（老库启动补列并回填）；`add_memory(source="auto")` 同作用域同内容幂等返回已有条目（停用的不复活，用户手写不去重）；`recall` 超 20 条显示总数并引导 `search_memory`。不做 wiki/后台 dreaming，等触发条件按 D-118 提案式做。
+- **涉及文件**：`app/store.py` · `app/memory.py` · `app/chat/conductor.py` · `app/chat/tools/memory_tools.py` · `app/api/memory.py` · `tests/test_chat.py` · `tests/test_chat_confirm.py`。
+
+### 5.173 摘要压缩只按消息条数触发，几条超长消息绕过摘要（2026-12-22）
+
+- **症状**：待压缩段只有两三条、但每条上万字时，条数达不到 `COMPRESS_TRIGGER=10`，不会触发摘要，几条长消息直接占满轮内上下文，可能顶到 120k 字符预算兜底丢历史；上下文各分区占用也没有日志可查。
+- **根因**：触发条件只看 pending 消息条数；`_prepare_turn` 拼完消息后没有占用观测。
+- **解法**：新增 `COMPRESS_CHAR_TRIGGER = SUMMARY_INPUT_CHAR_LIMIT`（12000 字）：pending 条数不足 10 但字符合计达水位时也提前压一档（仍是一轮最多一档，分段/锚点/失败保留原逻辑）；`_prepare_turn` 记 INFO 日志输出总字数及系统提示/项目概况/记忆目录/摘要/历史/本轮输入分项，只记长度不记内容、不进前端。
+- **涉及文件**：`app/memory.py` · `app/chat/conductor.py` · `tests/test_context_limits.py` · `tests/test_chat.py`。
+
+### 5.174 摘要触发看不出原因、水位是否合理无从校准（2026-12-22）
+
+- **症状**：上下文日志只能看到总字数，摘要触发后无法区分是 10 条阈值、12000 字水位还是超长消息分段触发，也看不到 pending/batch 规模和剩余消息数；12000 这个值的实际触发频率没有数据。
+- **根因**：`compress_history_if_needed` 只在汇总阶段打 `_prepare_turn` 的上下文日志，触发分支本身无记录。
+- **解法**：新增 `_compress_trigger_reasons`，命中时打 INFO 日志 `会话摘要触发 conversation=… trigger=count/char/partial（组合用 +） pending=N条/M字 batch=… remaining=…条`，只记规模不记正文；对本地历史做只读回放评估 12000 水位。
+- **涉及文件**：`app/memory.py` · `tests/test_context_limits.py` · `docs/DECISIONS.md`（D-119 补记）。
+
+
 
 ## 六、排查手册（症状 → 先查什么）
 ## 六、排查手册（症状 → 先查什么）
@@ -3078,6 +3100,16 @@ ruff 绿了之后，「跑测试」又红：`ModuleNotFoundError: No module name
 > 与第五节踩坑记录的分工：踩坑记「一个 bug 的解剖」，账本记「一次实验的闭环」——
 > 假设是什么、怎么验、验出了什么、改了什么、改后效果如何、还欠什么。
 > 花钱轮必须记**实际花费 vs 预估**（校准 estimate_cost_real 的表价）。
+
+### T-67 《大闹天宫》14 张过期参考图重生成 + 本地入库验证（2026-12-25，实付以账单为准，预估 ¥1.96）
+
+- **假设**：D-122 的本地入库修复能接住真实 MiniMax 生图链路；清掉 14 条过期 CDN 链接后重跑，生成的图应全部落到 `media_assets` 并能在资产库正常显示。
+- **过程**：确认待拍板图片模型卡（MiniMax-H3-Image）；清掉 `character_looks`/`location_states`/`reference_images` 中 14 条过期 URL（保留描述）；按用户此前确认的 7 角色 + 7 场景范围，带孙悟空「猴脸骨相」新描述调用 `build_reference_assets(store/project_id)` 真调 MiniMax-H3-Image 生图 + 视觉质检。
+- **结果**：**14/14 首轮质检通过**（无重试），耗时约 2.5 分钟；14 条新资产写入 `media_assets`（`kind=image, source=generation`，每张 300–600KB），`character_looks`/`location_states` 与 `/library` 全部返回 `/api/assets/file/asset_xxx`；浏览器资产库 14 张图 `complete=true`、宽度 1024、无裂图。
+- **发现的问题**：旧图因 CDN auth_key 过期无法恢复；`read_script(style)` 误报角色定妆照为空；现有 `build_reference_assets` 的 `notes` 对 `character_looks` 路径不生效（孙悟空描述通过先改 look description 落地）。
+- **修改**：见 5.164 / D-122（生成图下载入库、读侧兼容 looks/states）。测试 `pytest tests -q` 1063 passed；前端构建通过。
+- **费用**：预估 14×¥0.14=¥1.96（1K 图参考价）；实际发出 14 次生图 + 14 次视觉质检，MiniMax 接口未返回可核对费用，实扣以厂商账单为准。
+- **遗留**：`build_reference_assets` 的 `notes` 暂不作用于已有 `character_looks`（只走外观锚/新建造型路径）；后续可补；本次未验证隔日持久性（已本地入库，不依赖远程 URL）。
 
 ### T-66 真实出片任务用例与导入集号审计（2026-12-05，实付 ¥0.0981）
 
@@ -4896,6 +4928,26 @@ ruff 绿了之后，「跑测试」又红：`ModuleNotFoundError: No module name
 - **费用**：¥0。
 - **遗留**：历史任务卡的步骤仍为空（当时没上报，无法回溯）；「去完整素材库查看」打开的是完整素材库浮层的当前作品范围。
 
+### T-92 摘要压缩水位回放与触发日志（2026-12-22，¥0）
+
+- **假设**：12000 字水位缺少实验校准；可先用本地真实历史回放看触发频率，并补触发原因日志供后续观测。
+- **过程**：只读 `~/.wenju/app.db`（8 线程 136 条消息，最长单条 1543 字），按 `compress_history_if_needed` 的锚点/最近 16 条/每轮一档规则模拟每轮触发的摘要调用；对比 char_trigger = 不启用（仅 10 条）与 3000 / 6000 / 9000 / 12000 / 18000 / 24000；给 `compress_history_if_needed` 加 `trigger=count/char/partial` 日志与 `_compress_trigger_reasons` 辅助函数，补 1 条逻辑测试并在水位测试中核对日志。
+- **发现的问题**：样本里 old 规则（仅 10 条）共触发 5 次摘要、平均批次 2973.8 字；count 触发时刻 pending 字数为 [1206, 1827, 2917, 4072, 4847]（中位 2917）；12000/18000/24000 水位全部未额外触发，6000 也未触发；只有 3000 水位会把 2 次 count 触发提前为 char（总调用数仍为 5，批次消息 50→44）。说明当前真实小样本里 12000 是「沉睡护栏」，实际由条数阈值主导；样本太小（8 线程），不能外推总体。
+- **修改**：见 5.174、D-119 补记；未改 12000 阈值、未改摘要提示词。
+- **效果**：定向 `uv run pytest tests/test_context_limits.py tests/test_chat.py -q` **75 passed**；全量 `uv run pytest tests -q` **1047 passed, 1 warning**（Starlette 弃用，临时测试库残留已清理）；离线 `uv run pytest evals -q` 24 passed、23 skipped。零付费模型调用。
+- **遗留**：需要真实使用一段时间后按日志统计触发原因分布，再决定是否下调/保留 12000；未跑多阈值摘要质量的付费对比实验；回放脚本为一次性只读查询，未固化成工具。
+- **费用**：¥0。
+
+### T-91 长期记忆降噪与上下文水位回归（2026-12-22，¥0）
+
+- **假设**：自动记忆的主要问题是写入噪音、缺溯源与重复，而非缺少 wiki/dreaming；给待压缩段加字符水位能在条数触发前压缩超长消息；用假模型与临时库即可验证。
+- **过程**：只读检查本机库 memories 分布（5 条中 4 条 auto、3 条批准日志）；去掉批准自动记忆、给确认卡与审阅记忆补 `source_ref`、给表补 `source_ref_json`/`updated_at` 与老库迁移；加 auto 同内容幂等去重与 `recall` 截断提示；pending 增加 12000 字水位触发与 `_prepare_turn` 上下文构成日志；新增/更新 4 条回归测试；在旧库副本上验证迁移补列。
+- **发现的问题**：首版字符水位测试把两条长消息放在最近窗口导致没进 pending（测试用例顺序错误，实现逻辑经修正用例验证）；运行中临时测试库在 data/ 留残留，已手动清理。
+- **修改**：见 5.172、5.173、D-118、D-119。
+- **效果**：定向 `uv run pytest tests/test_chat.py tests/test_chat_confirm.py tests/test_chat_tools_extra.py tests/test_backend_visible.py tests/test_context_limits.py -q` **101 passed**；全量 `uv run pytest tests -q` 首跑 **1046 passed, 2 warnings**（含 1 个临时测试库清理警告，残留已手动清理），收尾重跑 **1046 passed, 1 warning**（Starlette TestClient 弃用）；离线 `uv run pytest evals -q` 24 passed、23 skipped；旧库副本启动迁移实测补齐 `source_ref_json`/`updated_at` 列。未改提示词，未调用付费模型或媒体服务。
+- **遗留**：dreaming-lite 未实现（等单项目 auto 记忆量或重复/冲突出现，按 D-118 提案式设计）；上下文占用日志只进后端 INFO，未接入统计面板；未用真实模型回归摘要触发行为。
+- **费用**：¥0。
+
 ### T-90 事件底线「未落剧本」误报修复（2026-12-21，¥0）
 
 - **假设**：剧本页 12/14 件「未落剧本」不是 Agent 删事件，而是前端最长片段包含判据的误报；改成事件认领映射 + 文本匹配兜底后，现行版本应显示 14/14 覆盖，真没写的事件仍判未覆盖。
@@ -5230,3 +5282,177 @@ ruff 绿了之后，「跑测试」又红：`ModuleNotFoundError: No module name
 - **根因**：① 全局按钮高度会参与所有 `<button>` 卡片的盒模型，组件里只设 `height` 不设 `min-height` 无法抵消；② Toonflow 的极光层只属于浮层自己，不能假设主区背景在 fixed 浮层下仍可见；③ 子选择器规则优先级高于组件 scoped 的 `position: fixed/absolute`。
 - **解法**：全局按钮改用 `padding` 定尺寸，小按钮由组件显式设置宽高；浮层（PageShell/SkillsPage）自带不透明底色；子选择器排除 `.agent-reopen`，重开按钮改 `position: fixed`；卡内 `<button>` 一律声明 `height: auto` 与自身 padding。
 - **涉及文件**：`frontend/src/style.css` · `frontend/src/App.vue` · `frontend/src/components/{PageShell,SkillsPage,HomePage}.vue`。
+
+### 5.160 确认卡还没拍板，排队消息抢先进入导致重复发卡（2026-12-24）
+
+- **症状**：Agent 刚发出「生成范围确认」卡，紧跟着又生成一张同样的确认卡；两张卡在界面都显示「已确认」，实际第一张已被 `create_pending_choice` 置为 expired。
+- **根因**：`TurnQueue._start_next` 在上一轮结束（含发卡轮）后无条件弹出队列里的下一条用户消息并立即开跑，不检查本会话是否还有 `PendingChoice(status=pending)`；模型在未拍板状态下看到新一轮消息，又调用 `ask_user_choice` 发了一张卡。前端 `OptionConfirmCard` 又把非 pending 状态一律渲染成「已确认」，expired 卡也被标成已确认。
+- **解法**：`Store.has_pending_choice(project_id, conversation_id)` 按「作品 + 会话」查未拍板确认卡；`TurnQueue._start_next` 在出队前检查，有未拍板卡就停在队列里（`status()` 暴露 `waiting_for_choice`）；`/chat`、`/chat/stream` 处理 `confirm_options` 后调用 `TurnQueue.resume(thread)` 放行（拍板续跑、取消、补选失败后都走；仍 pending 时继续挡）。前端输入卡在无 active 但有待发消息时也展示「确认卡拍板后继续」队列；确认卡按 expired/cancelled 显示「已失效 / 已取消」。
+- **涉及文件**：`app/store.py` · `app/chat/turn_queue.py` · `app/api/chat.py` · `frontend/src/components/{OptionConfirmCard,ComposerCard}.vue` · `tests/test_chat_turn_queue.py` · `tests/test_chat_confirm.py` · `tests/test_api.py`。
+
+### 5.161 工作台资产库的角色音色不能点击试听（2026-12-24）
+
+- **症状**：Agent 生成/绑定了角色音色后，工作台「资产库」角色卡上只显示音色名（如「青涩男声」），点击没有反应；试听入口只藏在「完整资产库」全屏页里。
+- **根因**：`RolesView.vue` 的角色卡把音色渲染成静态 `<span class="voice-chip">`，没有绑定试听动作；`AssetPanel.vue` 已有 `previewVoice` 但新工作台视图没有复用。
+- **解法**：角色卡的音色 chip 改成可点击按钮，调用 `POST /api/projects/{pid}/library/preview` 拿 mp3 blob 播放，播放中显示「播放中…」，再点一次停止，切换角色时停掉上一段；无 `voice_id` 时保持静态并提示去完整资产库指定/生成音色。
+- **涉及文件**：`frontend/src/components/workbench/RolesView.vue`。
+
+### 5.162 默认出片不再预生成 TTS 音色样音，改描述驱动音画同生（2026-12-24，D-120）
+
+- **症状**：每次出片前都要先调 MiniMax TTS 合成「音色样音」并作为 reference_audio 传给视频模型；用户质疑普通对白能否直接用描述音画同生，避免多一次 TTS 依赖。
+- **根因**：`voice_audios_for` / `prepare_voice_samples` 默认对所有支持参考音频的厂商自动合成样音；提示词侧只有台词句式、没有逐镜固定的音色块，声音设计也只是一句环境声描述。
+- **解法**：新增 `app/media/audio_design.py`：确定性生成每角色固定音色块（`voice_notes` 优先 → 内置 8 音色固定描述 → label/gender 兜底，中英两套）；DP 把有台词角色的音色块注入 `{角色}的嗓音：…` 并作为固定音色锚交给 LLM，无台词角色不写；`video-prompt-zh/en` 规则 9 改为声音四层（底噪 / 带秒事件 / 远近 / 收尾 + 默认无配乐）；`voice_audios_for` 与 `prepare_voice_samples` 默认返回空（不再烧 TTS 样音），仅项目 `video_style.voice_anchor_mode="reference"` 或显式 `reference_audios` 时走旧桥；`_intent_params_equal` 把「旧任务带样音 / 新意图为空」判同意图防重烧；TTS 试听/克隆/dub 链路保留。
+- **涉及文件**：`app/media/audio_design.py` · `app/crew/dp.py` · `app/video/service.py` · `app/agent/production.py` · `app/chat/tools/crew.py` · `app/skills/video-prompt-{zh,en}/SKILL.md` · `tests/test_audio_design.py` · `tests/test_voice_casting.py`。
+
+### 5.163 支持用户给角色传入参考音频（2026-12-24，D-121）
+
+- **症状**：切到描述驱动后，用户想把自己录的样音发给视频模型时没有入口——界面只能选音色/克隆，出片侧只有 API 的 `reference_audios` 参数。
+- **解法**：`video_style.voice_references[char_id] = {asset_id,url,name}` 存角色参考音频；`/library` PATCH 增加 `reference_audio`（校验同项目、音频、2–15 秒），响应 characters 带 `reference_audio`；`voice_audios_for` 优先收集用户绑定参考音（描述模式也发），未绑定角色仅 `voice_anchor_mode=reference` 才走 TTS 样音；角色资产页「参考音频」弹窗可上传/选已有音频/试听/清除，完整资产库与对话工具 `set_voice_reference` 同能力；`upload_asset` 为音频也探测 `duration_sec`。
+- **涉及文件**：`app/api/cast.py` · `app/api/assets.py` · `app/media/library.py` · `app/media/assets.py` · `app/video/service.py` · `app/chat/tools/asset.py` · `app/chat/tools/__init__.py` · `app/skills/asset-generation/SKILL.md` · `frontend/src/components/workbench/RolesView.vue` · `frontend/src/components/AssetPanel.vue` · `tests/test_reference_audio.py` · `README.md` · `docs/ARCHITECTURE.md`。
+
+### 5.164 资产库定妆照/场景图隔天全部裂图且 Agent 误报「一张都没有」（2026-12-25，D-122）
+
+- **症状**：昨天生成的 14 张《大闹天宫》定妆照/场景图今天资产库全显示裂图；对话 Agent 查资产库却说「只有 7 张场景图，角色定妆照一张都没有」，准备重生成全部角色。
+- **根因**：① `build_reference_assets` 把 MiniMax 返回的 CDN URL（带约 24h 过期的 `auth_key`）原样写进 `reference_images` / `character_looks` / `location_states`，从未下载进 `media_assets`；实测 auth_key 于 2026-12-24 10:31 过期，次日直链 403。② 资产库里角色定妆图现在存在 `character_looks`，而 `read_script(part="style")` 只查旧 `reference_images`，导致角色定妆照一律报「无」。
+- **解法**：`_persist_generated_image` 在每张图定稿后下载/解码并 `add_asset(kind="image", source="generation")`，返回 `/api/assets/file/{id}` 本地地址（失败才降级原 URL）；`build_reference_assets` 新增 `store/project_id` 参数，四个调用点全部传入；`read_script(style)` 同时检查 `character_looks` / `location_states` 的图片。已过期的历史 14 张无法恢复，需重新生成。
+- **涉及文件**：`app/media/refs.py` · `app/chat/tools/script_reader.py` · `app/chat/tools/crew.py` · `app/agent/production.py` · `app/api/cast.py` · `app/api/production.py` · `frontend/src/components/AssetPanel.vue` · `tests/test_refs.py` · `tests/test_script_reader.py` · `tests/test_production.py`。
+
+### 5.175 工具调用 8 步硬截断：活干到一半就被迫说「继续」（2026-12-26）
+
+- **症状**：用户点「修复」后 8 步 ≈7 秒被截断，只收到「这轮工具调用有点多，先停在这里。你可以继续说一句，我接着处理。」；照做说「继续」后又是 8 步被截断，固定文案原样重复，活其实已经干完却没有收尾总结。
+- **根因**：① `MAX_TOOL_STEPS=8` 对真实修复流太小——`conv_03b1667bd3d2` 实测需要「load_skill → 读分镜/场景 → 改多镜 → 查台词分叉 → 修复 → 收尾」约 12–14 步，不是死循环；② 撞线时代码在 `_step >= max_steps` 直接 yield 固定文案，没有像 5.24 说的那样留一轮模型收尾；③ `loaded_skills` 挂在每轮新建的 collector 上，跨轮清零，每轮都要重 `load_skill`，还会先撞一次「尚未加载技能」再补（每轮白烧 2 步）；④ 跨轮轨迹只留 8 条 / 每条 80 字；⑤ 120k 轮内字符预算只丢基线历史，不折不本轮工具结果，步数一高就会整轮中止。
+- **解法**：`app/chat/loop.py` 改软硬双预算：`SOFT_TOOL_STEPS=16` 到点注入一次内部提醒让模型收尾，`MAX_TOOL_STEPS=32`；到硬上限时做一次不绑工具的收尾调用（`_wrap_up`）让模型总结已完成/还差/下一步，模型不配合才退回固定文案；新增无进展熔断（连续 3 步同工具同参数、或连续 3 步全部失败 → 提前收尾）；旧工具结果超过 80% 预算折叠到 400 字（`_fold_turn_tool_results`）；wall clock 300→600 秒。`app/chat/conductor.py` 从最近落库事件恢复已加载技能名并把技能正文重新注入系统提示（`_restored_loaded_skills` / `_restored_skill_context`，预算 24k 字），跨轮轨迹摘要放宽到 24 条 / 每条 120 字并补齐工具中文标签。
+- **涉及文件**：`app/chat/loop.py` · `app/chat/conductor.py` · `tests/test_loop.py` · `tests/test_context_limits.py` · `tests/test_chat.py` · `docs/DECISIONS.md` D-123。
+
+### 5.176 提示词审计 17/20 黄标多数是误报，真正串场的场景锚反而没报（2026-12-26）
+
+- **症状**：《大闹天宫·二郎神》20 镜里 17 镜有黄色审计提醒：17 条「提示词过长（456–658 字 vs 预算 250 字）」、2 条「已声明运镜又写手持晃动」、3 条「越轴」、4 条「同一句写了两遍」。逐条对照原文后发现绝大多数是误报；同时发现 8/20 镜的场景锚与正文地点互相矛盾（正文写天庭大殿，头部却注入 @蟠桃会 / @灌江口）。
+- **根因**：① 250 字预算量整条提示词，但现在必需的环境锚+人物锚+音画声音层+色板就超过 300 字，口径过期；② `_HANDHELD_STRONG_RE` 裸匹配「手持」，命中「手持净瓶」「手持长戟」这类道具持有；③ 跨镜轴线靠正则猜名，「画面右侧焦外」「左侧案后」「殿门外天光」被当成角色名；④ 重复子句检测没剥头部锚块，装配层也只去整顿句不去重子句（001_004 同一状态出现 3 次、004_018 外观锚被正文抄一遍）；⑤ `infer` 地点时 `scene_text` 拼进了 purpose/conflict，把「蟠桃会玉盘」「灌江口杨戬」这类**提到**的异地名词当成本场地点（scene_002→loc_001、scene_004→loc_004），且审计没有锚-正文地点一致性校验。
+- **解法**：`app/crew/dramaturgy.py` 长度改只量可控正文（`strip_anchor_blocks` + `strip_palette_tail` + `strip_style_block`，单分镜正文预算 500 字，每多一机位 +200）；手持强匹配限定为机身晃动/手持晃动/跟拍等搭配；`extract_screen_sides` / `audit_screen_sides` / `refresh_prompt_audits` 支持传入剧本真实角色名，只认名单内角色，并补强非人称词黑名单；重复检测先剥头部锚块；新增场景锚-正文地点一致性校验（`location_names`，只看正文开头 60 字）。`app/crew/dp.py` 新增 `_dedupe_clauses`（跨句子重复子句删除，保留句号，含引号台词句跳过）并把头部锚子句作为底账；`app/pipeline/generation.py` 新增 `infer_scene_location`，地点推断只认画面动作/节拍，不看 purpose/conflict，`_best_full_name` 优先第一分句。API/对话工具的审计刷新统一传入剧本角色名/地点名。
+- **数据修复**：《大闹天宫·二郎神》新建脚本版本 `ver_5c37eb4f2ae5`（scene_002 / scene_004 → loc_002 天庭），新建视频版本 `vver_42021caed8be`（8 个错锚镜头改 `@天庭(loc_002)`、2 个重复子句镜头去重），20 镜重审 `prompt_audit` 全部清空。
+- **涉及文件**：`app/crew/dramaturgy.py` · `app/crew/dp.py` · `app/pipeline/generation.py` · `app/api/video.py` · `app/chat/approvals.py` · `app/chat/tools/video.py` · `tests/test_dramaturgy.py` · `tests/test_prompt_structure.py` · `tests/test_location_resolution.py` · `docs/DECISIONS.md` D-124。
+
+### T-93 工具轮次与提示词审计联合修复回归（2026-12-26，¥0）
+
+- **假设**：把工具轮次从「8 步硬截断求用户说继续」改成软硬预算+收尾总结+无进展熔断+技能跨轮恢复，并把提示词审计误报/过期口径与场景锚串场一起修掉；单测+真实库只读复核足以验证确定性部分。
+- **过程**：只读核查 `conv_03b1667bd3d2` 两轮截断轨迹（每轮 8 步 ≈7 秒、上下文 9k–18k token）与 `vver_e477b97ea16a` 20 镜 `prompt_audit` 原文；修改 `loop.py` / `conductor.py` / `dramaturgy.py` / `dp.py` / `generation.py` 及审计调用点；新增轮次软预算、收尾总结、重复/失败熔断、工具结果折叠、技能跨轮恢复、去重子句、审计误报与地点回归测试；对真实项目做版本化数据修复并重审。
+- **发现的问题**：审计黄标 17/20 主要是口径过期与正则误报；真正严重的场景锚串场（purpose/conflict 里异地名词带偏 location_id）未被任何审计覆盖；`_dedupe_clauses` 首次对旧提示词试跑时误把整段正文当已出现底账，导致正文被过度删除，已回滚并重新生成干净版本。
+- **修改**：见 5.175、5.176、D-123、D-124。
+- **效果**：全量 `pytest tests -q` **1080 passed, 1 warning**（Starlette TestClient 弃用）；真实库 20 镜重审 **0 条 prompt_audit**；脚本版本 `ver_5c37eb4f2ae5`、视频版本 `vver_42021caed8be` 已置为当前；未调用付费模型/视频/图片服务。未用真实模型验证新轮次机制的端到端对话（待下一轮真实对话冒烟）。
+- **费用**：¥0。
+- **遗留**：新轮次机制（软预算/收尾总结/熔断/技能跨轮）只做了假模型单测与真实库只读复核，尚未在真实模型对话里冒烟确认模型会照收尾提示输出总结；场景地点修复只修了当前项目数据，其它老作品如出现锚与正文不一致需重生成或重跑；旧提示词里 002_005/007/008 是人工/对话改写、无头部锚，保持原样。
+
+### 5.177 角色 `gender` 在故事圣经阶段被丢弃，观音被配成磁性男声、玉帝被配成学生男声（2026-12-26）
+
+- **症状**：`shot_scene_002_006/009`、`004_017` 玉帝的嗓音块是「青年男声，音色年轻干净；语速轻快自然」；`004_019` 观音的嗓音块是「成年男声，音色低沉有磁性」。角色是中年男神 / 青年女相，音色与形象完全相反。
+- **根因**：① `_CharacterIn` 容错人物没有 `gender` 字段且 `extra="ignore"`，故事圣经 JSON 契约也没要求 gender → 生成出来的 7 个角色 `gender` 全是 `unknown`；② `cast_script` 对未知性别一律默认男声，`cast_and_persist` 又把自动选出的男声写进 `video_style.voice_casting`，之后这份持久表被当成「人工指定」最高优先级，永远不再重算；③ `cast_script` 对「明确性别 vs 显式音色冲突」没有告警。
+- **解法**：`_CharacterIn` 增加 `gender` 字段，`_stage_bible` / 缺结构重试提示词都要求每个角色给 `male|female|unknown` 并要求「不要把女性角色留成 unknown 或猜成 male」；`generate_script` 构造 `Character` 时传入 `gender`；`cast_script` 在显式音色与角色已知性别冲突时追加 warnings（保留用户显式选角优先级）。当前项目一次性数据修复：脚本版本 `ver_d0a1db30ed34` 补齐角色性别，`video_style.voice_casting` 玉帝→`male-qn-badao`、观音→`female-chengshu` 并补 `voice_notes`（玉帝低沉浑厚威严、观音温润清和），已落库提示词里的音色句同步替换。
+- **涉及文件**：`app/pipeline/generation.py` · `app/media/casting.py` · `tests/test_cast.py` · `docs/DECISIONS.md` D-126。
+
+### 5.178 提示词编辑整段重写丢锚/声层/台词句式，组提示词还残留在旧版本（2026-12-26）
+
+- **症状**：`002_005/007/008` 三个镜头是 71–143 字裸提示词（无环境/人物锚、无声音四层、无音色块，`008` 残留英文 `运镜：static` 且台词没有「」）；同时 4 个组头 `group_prompt` 仍是旧锚/旧音色/重复台词，甚至把「0.5秒」写成「0。5秒」——而真正提交出片的正是组头 `group_prompt`，成员提示词改对了但组提示词没重折叠。
+- **根因**：① 对话 `edit_shot_prompt` 接受模型整段自由重写 `video_prompt`，模型图省事写短句，无结构回归校验；② 前一版修复只改了成员 `video_prompt`，没有重算组头的 `group_prompt`；③ `repair.py` 台词提取正则的动词表不认 `开口斥责/开口下令`，组头缺台词时会把修复目标错指到组头；④ DP 装配没有按 `camera` 字段消解「固定机位 + 向上摇」（003_013）、focus 把「看向观音」的画外提及算成出场人物（004_020）、短于 8 字的锚子句去不掉（004 开头/003 开头重复）；⑤ 动作拆分阈值 5 放过 4 秒 5 短语过载镜头。
+- **解法**：`prompt_structure_issues` + `edit_shot_prompt` 拒绝会丢环境锚/人物锚/声音层/官方台词句式的重写；`dramaturgy` 审计按机位段（`_shot_segments`）判运镜/重复、组提示词预算按机位数×500、新增「固定机位与运镜冲突」与「向上摇/向下摇」、排除「距镜头拉远」误报、`strip_anchor_blocks` 去锚；DP 新增 `_strip_offscreen_mentions`、`_fix_camera_contradiction`、锚底账 min_len=4 的子句去重；director `MAX_PHRASES_BEFORE_SPLIT` 5→4；`repair.py` 台词动词表补 `开口斥责/开口下令` 等并改非贪婪 speaker；`style-guide`/`video-prompt-{zh,en}`/`director-breakdown` SKILL 补静态环境锚、固定机位条件、人物锚画内主休、4 秒单事件规则。当前项目新建视频版本 `vver_54c3abdd568b`：恢复 005/007/008 完整装配、修正音色句、环境锚去「桌案被掀翻」、003_013 去「固定机位」、004_020 去画外观音锚、20 镜去重、4 个组提示词重折叠；20 镜与 4 个组头重审 0 告警、`find_divergences` 0 分叉。
+- **涉及文件**：`app/crew/dramaturgy.py` · `app/crew/dp.py` · `app/crew/director.py` · `app/chat/tools/video.py` · `app/pipeline/repair.py` · `app/skills/{style-guide,video-prompt-zh,video-prompt-en,director-breakdown}/SKILL.md` · `tests/test_{dramaturgy,prompt_structure,crew_video,chat_tools_extra,repair,beat_granularity}.py` · `docs/DECISIONS.md` D-127。
+
+### 5.179 提示词批准硬闸门把用户自己的手动操作也一起锁死（2026-12-26）
+
+- **症状**：工作台分镜页的「生成样片 / 生成成片 / 重出」按钮在提示词未批准时全部禁用，用户手动点也被拦截并弹「请先点提示词文本进审阅器批准」；用户认为确认卡是给 Agent 环节的，不应该让手动用户寸步难行。
+- **根因**：D-43 的服务端硬闸门是为「模型可能自己批准、自己出片」设的，前端为了贯彻它把所有手动出片按钮也绑到 `!isApprovedOf(c)` 上；而后端 `/video/generate`、`reroll` 的 409 保持不变是必要的（Agent 工具链走同一套 service 闸门）。
+- **解法**：**分层**——Agent 工具链继续走 D-43：`approve_video_prompts` 只能发确认卡、用户确认后才写 approved、提交仍 fail-closed；用户在工作台手动点出片/样片/重出时，`approveForManualSubmit` 先用当前看到的原文调既有审阅接口 `decision='approve'`（生成新版本），再用新版本提交，两步确认（第一下变红）保留为人工确认。`ClipsView` 三按钮去掉 `!isApprovedOf` 禁用与 `moneyAct` 拦截（无提示词仍禁用）。
+- **涉及文件**：`frontend/src/stores/app.js` · `frontend/src/components/workbench/ClipsView.vue` · `docs/DECISIONS.md` D-125。
+
+### T-94 提示词质量根因修复与审批分层回归（2026-12-26，¥0）
+
+- **假设**：先改生成链路（故事圣经性别契约、选角告警、DP 装配/审计、编辑结构校验、SKILL 规则、导演拆分阈值），再对当前项目做一次版本化数据修复，能同时解决上轮查出的 P0/P1 提示词问题；用户手动出片与 Agent 确认卡可以分层共存。
+- **过程**：修 `generation.py` 角色 gender 契约、`casting.py` 冲突告警；修 `dramaturgy.py` 机位段审计/冲突规则/去锚长度/组预算、`dp.py` 运镜兜底/画外 focus/短子句去重、`director.py` 拆分阈值、`repair.py` 台词提取、`chat/tools/video.py` 编辑结构校验；更新 4 个 SKILL 文件并跑离线 eval；前端 `ClipsView`/`app.js` 做手动出片自动批准；当前项目生成脚本版本 `ver_d0a1db30ed34` 与视频版本 `vver_54c3abdd568b`（20 镜 + 4 组提示词重折叠重审）。
+- **发现的问题**：修完重审后发现组头 `group_prompt` 仍是旧锚/旧音色/重复台词（真正提交的是组提示词，成员修复不会自动传上去）；台词提取正则漏认 `开口斥责/开口下令` 导致组提示词被误报「台词缺失」；审计最初把组提示词跨 Shot 的固定机位/推进混判成冲突、把「距镜头拉远」误当运镜、把「正文过长」改了前缀导致离线 eval 金样本过滤失效。均已修正并补回归测试。
+- **修改**：见 5.177、5.178、5.179、D-125、D-126、D-127。
+- **效果**：全量 `pytest tests -q` **1091 passed**（2 warnings：Starlette 弃用 + 临时测试库残留，已清理残留文件）；离线 `pytest evals -q` 通过（23 skipped 为在线层）；真实库 20 镜 + 4 组提示词 `prompt_audit` 全空、`find_divergences` 0/13；前端 `npm run build` 通过。未调用付费模型/视频/图片服务。
+- **费用**：¥0。
+- **遗留**：提示词在线 eval（`python -m evals.run`，L1/L2 要真调模型，历史实测约 ¥0.5–2/轮）本轮尚未运行，需在用户确认费用后跑；新 SKILL 规则的 `.run` 报告未产出；真实浏览器端到端点击验证（手动点未批准卡出片 → 自动批准 + 提交）尚未做，建议下一轮用隔离后端验证；`startVideoBatch` 是旧未用入口，仍只接受已批准镜头。
+
+### T-95 提示词在线评测：根因修复后首跑（2026-12-26，预估 ¥0.5–2）
+
+- **假设**：5.177/5.178 的生成链路与审计修复后，同规模 11 条真实剧组用例的确定性层应不再退化，DP 侧告警（重复子句/光照冲突）应明显下降。
+- **过程**：经用户确认费用上限后执行 `python -m evals.run --out evals/reports/prompt-after-quality-fixes-20261226.json`（provider=minimax，model=deepseek-flash；未开 judge）。每条 case 首次出现 critical 时自动复跑一次并统计稳定缺陷。
+- **结果**：`passed=False`（存在 critical），**critical 32 / warn 46**；11 条中 1 条通过（单人压迫戏），其余 10 条有稳定 critical。对照 2026-12-09 上一份同规模报告 `prompt-evidence-chronology-2026-12-09.json`（critical 36 / warn 91，11/11 失败）：critical -4、warn **-45**；DP 侧 `DPT-15` 47→0、`LNG-04` 29→17、`DPT-06` 4→1、`DPT-04` 1→0；遗留 critical 全部在导演侧（`DIR-01` 25、`DIR-10` 4、`DIR-12` 2、`DIR-13` 1），无 DP 提示词 critical。
+- **发现的问题**：① 剩余 critical 是导演拆解质量（细节密度/终帧/景别配比/动作太薄），不是提示词写作规则；② `DIR-03` 从 8 涨到 25：生产校验对组内机位（2–3 秒切镜）已豁免，但 `evals/assertions.py` 的 DIR-03 未按 `group_id` 豁免，把 `MAX_PHRASES_BEFORE_SPLIT` 5→4 拆出的 2s 兄弟镜头误报成超短镜头；已修断言并在离线层验证，未再花第二轮在线费用复核；③ 报告无 token/usage 字段，无法核对实际扣费。
+- **修改**：见 5.177/5.178/5.179 与 D-125/D-126/D-127；另修 `evals/assertions.py` DIR-03 与生产口径一致。
+- **费用**：预估 ¥0.5–2（按历史同规模约 ¥0.56/轮、保守上限 ¥2）；实际未从报告取得 token，采购账单未核对；未调用视频/图片/TTS。
+- **遗留**：需要下一轮针对导演侧 DIR-01/10/12/13 做生成与 critique 修复（不是继续改 DP 规则）；DIR-03 断言修复后未重跑在线层确认；judge 层未跑（`--judge` 为额外费用）；`.run` 报告 `git_dirty=true`，不能当发布基线。
+
+### 5.180 导演侧 eval critical 在回喂三轮后仍残留，改为确定性闸门兜底（2026-12-26）
+
+- **症状**：提示词根因修复后首跑在线 eval（T-95）剩余 critical 32 条全在导演侧：DIR-01 25（缺 final_frame / 只有身体微动作一类细节）、DIR-10 4（特写 >40%）、DIR-12 2（全片无 wide）、DIR-13 1（3/9 镜 action 太薄）。这些规则在 `_validate_continuity` 里都已经回喂给模型，但三轮迭代模型仍不照做或只部分改。
+- **根因**：导演侧只有 `enforce_duration_budget` 与 `enforce_motion_ratio` 两个确定性闸门；`final_frame`/三细节/景别配比/动作厚度只停在「critique 回喂」，没有最终兜底。
+- **解法**：`app/crew/director.py` 新增三个确定性闸门，在两个分支（校验通过的 gate 链 / 迭代用尽的兜底链）都调用：
+  - `enforce_shot_type_mix`：≥6 镜时特写占比压到 ≤40%（情绪/对白特写优先保留，其余降 medium），无 wide 则把首个非对白镜头改 wide；
+  - `enforce_action_floor`：过薄动作（≤2 短语且无位移）占比压到 ≤30%，按非特写优先补「随即转身迈出半步」位移句；
+  - `enforce_detail_floor`：`final_frame` 空补动作末态；三细节不足 2 类时按场景时间/内外景补主光（环境压力）与风声/室内嗡鸣（声音/视觉母题），不覆盖模型已写内容。
+- **涉及文件**：`app/crew/director.py` · `tests/test_director_guard.py` · `docs/DECISIONS.md` D-128。
+
+### T-96 导演确定性闸门后在线评测：11/11 通过（2026-12-26，预估 ¥0.5–2）
+
+- **假设**：5.180 的景别/细节/动作厚度闸门能消掉 T-95 剩余 32 条导演侧 critical（DIR-01/10/12/13）。
+- **过程**：执行 `python -m evals.run --out evals/reports/prompt-after-director-gates-20261226.json`（provider=minimax，model=deepseek-flash，judge 关；每条 critical 复跑一次）。跑完后发现 `_default_lighting` 外景兜底句含「日光」可能反造 LNG-04 冲突，已改为不含任何光源词的表述并补断言。
+- **结果**：**11/11 通过，critical=0，warn=65**（上一轮 critical=32、warn=46）。各 case 全部 critical=0；warn 分布：`LNG-04:43`、`DIR-03:14`、`DIR-09:4`、`DPT-06:2`、`DIR-14:1`、`DPT-15:1`。
+- **发现的问题**：① T-95 的 32 条 critical 全部清零（DIR-01/10/12/13 均消失）；② `LNG-04` 从 17 升到 43，除模型输出随机性外，外景兜底主光里的「日光」会与风格指南光源词冲突（已修，未再在线复跑）；③ `DIR-03` 14 条是未分组单镜 3 秒（既有闸门不抬单镜下限，属 warn）；④ `DIR-09` 4 条（拆链后单场镜头数变多）与 `DPT-06/15` 各余 1 条为低优先 warnings。
+- **修改**：新增 3 个导演确定性闸门 + 兜底主光去光源词（5.180、D-128）；离线 `pytest tests -q` 最新 1094 passed。
+- **费用**：预估 ¥0.5–2；报告无 token/usage，实扣以厂商账单为准；未调用视频/图片/TTS。
+- **遗留**：LNG-04 兜底主光修正后的效果未再跑在线层确认；DIR-03（单镜 3 秒）与 DIR-09（单场镜数多）属 warn，可在后续统一处理；judge 层仍未跑。
+
+### 5.181 收尾 warn：DIR-03 短镜时长地板 + LNG-04 导演/美术光源口径对账（2026-12-26）
+
+- **症状**：T-96 第二轮在线 eval 虽 11/11 通过（critical=0），但 warn 从 46 升到 65：`LNG-04` 43 条（分镜光线光源与风格指南互斥）、`DIR-03` 14 条（未分组单镜 3 秒）。
+- **根因**：① 美术指导 `run_art_director` 的调用方从未把导演分镜光线传进 prompt，风格指南候选光源只能另猜；出指南后也没有确定性对账。② 导演 `_validate_continuity` 已检查单镜 4–15 秒，但回喂三轮模型仍可能给 3 秒单镜，确定性闸门链里没有时长地板（只有上限/预算闸门）。
+- **解法**：
+  - 新增 `app/crew/lighting.py`：光源词表/光源句抽取（`evals/assertions.py` 改为同源引用，不再复制一份）；`lighting_notes_for_art` 把导演分镜光线摘要作为 `director_notes` 传给美术指导；`reconcile_director_lighting` 在风格指南产出后把互斥光源的镜头 `lighting` 改成风格指南主光源（只换光源词、保方位/明暗）。接入 `production.style_node`、对话 `generate_style_guide` 与 `evals/runner.py`。
+  - 新增 `director.enforce_min_shot_duration`：未分组单镜 <4 秒抬到 4 秒，放在 `enforce_duration_budget` 之前，由预算闸门再压长镜保总时长；两个导演输出分支都调用。
+- **涉及文件**：`app/crew/lighting.py` · `app/crew/director.py` · `app/agent/production.py` · `app/chat/tools/crew.py` · `evals/runner.py` · `evals/assertions.py` · `tests/test_director_guard.py` · `docs/DECISIONS.md` D-129。
+
+### T-97 收尾 warn 的零费用回归（2026-12-26，¥0）
+
+- **假设**：统一光源口径 + 单镜时长地板能把 T-96 的 `LNG-04`/`DIR-03` 两个主要 warn 源收掉；假模型单测与离线 eval 足以验证确定性部分。
+- **过程**：新增 `lighting.py` 与对账/备注函数，接入生产风格阶段、对话工具与 eval runner；新增 `enforce_min_shot_duration` 接入导演两分支；补 2 条单测；跑定向测试与全量测试。
+- **发现的问题**：`_default_lighting` 外景兜底原先含「日光」，会与风格指南光源词冲突，已改为不含光源词；`evals/assertions.py` 自己复制了一份光源词表，改为引用 `app.crew.lighting` 避免两套口径漂移。
+- **修改**：见 5.180、5.181、D-128、D-129。
+- **效果**：定向 `test_production.py + test_chat.py + test_director_guard.py + test_beat_granularity.py + evals` **134 passed, 23 skipped**；全量 `pytest tests -q` **1096 passed, 2 warnings**（Starlette 弃用 + 1 次临时测试库清理残留，残留文件已手动清理）；离线 eval 24 passed / 23 skipped。
+- **费用**：¥0（未调用在线模型/视频/图片）。
+- **遗留**：修正后未再花第三轮在线费用复跑 `evals.run`；按规则预期 `DIR-03` 与 `LNG-04` 显著下降，但实际数字以在线报告为准。
+
+### 5.182 第三轮在线 eval 收口：warn 65→8，剩余 DPT-06/DIR-03 的尾部误报修补（2026-12-26）
+
+- **症状**：T-97 的收尾修复（光源对账 + 单镜 4 秒地板）在线复跑后 critical=0，但 warn 仍有 8 条：`DPT-06` 4、`DIR-09` 3、`DIR-03` 1。
+- **根因**：① `evals/assertions.py` 的 DPT-06 直接 `set(find_camera_moves)`，未做 `canonical_camera_moves` 归一——「后拉、拉远」是同一运动被数成两种（生产审计器早已归一）；② `repair_dialogue_claims` 补录 OS 镜头写死 `duration=max(3.0, …)`，低于单镜 4 秒地板，且补录发生在闸门之后，所以残留 1 条 DIR-03。
+- **解法**：DPT-06 用 `canonical_camera_moves` 归一后再比；OS 补录镜时长下限从 3.0 改为 `SOFT_SHOT_SEC`（4 秒）。
+- **涉及文件**：`evals/assertions.py` · `app/crew/director.py` · `docs/DEVELOPMENT.md` T-98。
+
+### T-98 第三轮在线评测：warn 收口验证（2026-12-26，预估 ¥0.5–2）
+
+- **假设**：5.181 的光源对账与单镜时长地板能让 `LNG-04`/`DIR-03` 明显下降且保持 critical=0。
+- **过程**：执行 `python -m evals.run --out evals/reports/prompt-after-warn-cleanup-20261226.json`（minimax / deepseek-flash，judge 关；critical 复跑一次）。跑完后顺手修了 DPT-06 同义动词未归一与 OS 补录镜 3 秒下限，两项未再在线复跑。
+- **结果**：**11/11 通过，critical=0，warn=8**（上一轮 critical=0、warn=65）。warn 规则：`DPT-06:4`、`DIR-09:3`、`DIR-03:1`；`LNG-04` 43→**0**；`emotion_flip` 首次 critical 复跑消失（抖动，不计失败）。
+- **发现的问题**：`DPT-06` 4 条里有 3 条是「后拉、拉远」同义重复（`evals/assertions.py` 未用生产同款 canonical 归一）；`DIR-03` 1 条来自 `repair_dialogue_claims` 补录 OS 镜头写死 3.0 秒（闸门后执行）。均已修（5.182）。
+- **修改**：见 5.181、5.182、D-129。
+- **效果**：离线 `pytest tests/test_director_guard.py tests/test_director_budget.py tests/test_beat_granularity.py evals -q` **89 passed, 23 skipped**。第三轮报告见 `evals/reports/prompt-after-warn-cleanup-20261226.json`。
+- **费用**：预估 ¥0.5–2；报告无 token/usage，实扣以厂商账单为准；未调用视频/图片/TTS。
+- **遗留**：5.182 两处小修后未再在线复跑（预计 DPT-06 4→1、DIR-03 1→0）；`DIR-09` 3 条（拆链后单场镜头数偏多）保留为可接受的部署提醒；judge 层未跑；本轮 `.run` 报告 `git_dirty=true`，仅作趋势参考，不作发布基线。
+
+### 5.183 重跑提示词暴露的四个装配/提取小坑（2026-12-27）
+
+- **症状**：用修复后的链路重跑当前项目 20 镜提示词（`vver_e1b0cf80e405`），发现 3 个台词分叉（003_013/004_017/004_019）、`002_009` 音色句与下句粘连（「…带天庭威严玉帝手臂…」）、004_017 同一子句写两遍、002_008/009 报「跟、摇」一镜多运镜；另发现当前脚本版本 `ver_d0a1db30ed34` 的 `breakdown_json` 在之前数据修复建新版本时丢了，导演拆解数据只剩 2 字节（生成前已从 `ver_a8ba11a1a677` 恢复 4 场 breakdown）。
+- **根因**：① DP 会让 LLM 看到固定音色锚，但模型会自行把「X的嗓音：…」抄进 body 且有时漏句号；② `repair.extract_prompt_dialogue` 只认固定说话动词表，模型写「一口气说完：「…」」时提取不到 → 误判缺台词；③ `_dedupe_clauses` 遇到含引号的整句直接跳过，引号外的重复子句没进底账；④ 强运镜词 `跟随` 命中「跟随他的视线/把注意力递给画外」这类视线引导（不是机位跟随）。
+- **解法**：DP 装配先删除 LLM 抄写的音色句副本再按固定格式注入一次（`_voice_sentence` + 句号）；`extract_prompt_dialogue` 在精确正则后加「任意冒号挂引号」兜底（与 dramaturgy 官方句式判据一致）；`_dedupe_clauses` 对含引号句只跳过改写、把引号外子句加入已出现底账；`find_camera_moves` 对「跟随/跟拍 + 视线/目光/眼神/注意力且无镜头语境」跳过。并把新版本提示词里的音色句/重复子句做确定性清理（不重调模型）生成 `vver_5cdd1aa4aaed`。
+- **涉及文件**：`app/crew/dp.py` · `app/crew/dramaturgy.py` · `app/pipeline/repair.py` · `tests/test_{prompt_structure,crew_video,repair}.py`。
+
+### T-99 用修复后链路重跑当前项目提示词（2026-12-27，预估 ¥0.1–0.5）
+
+- **假设**：修复后的生成链路（D-123—D-129）重跑《大闹天宫·二郎神》第 1 集 20 镜，应产出完整、带正确音色/锚/台词/组提示词的新版本；暴露的装配细节一并收口。
+- **过程**：先恢复当前脚本版本 `ver_d0a1db30ed34` 的 4 场 breakdown（来自 `ver_a8ba11a1a677`）；用 `run_dp`（deepseek-flash，2 个场景批次，耗时 31.3s）重生成 20 镜；保存 `vver_e1b0cf80e405`；针对新暴露的 4 个小坑修代码 + 补测试后，确定性清理新版本（不重调模型）生成 `vver_5cdd1aa4aaed` 并置为当前。
+- **发现的问题**：见 5.183；新版本初生成有 4 条 `prompt_audit`（003_012 过长、004_017 重复子句、002_008/009 跟+摇误判）与 3 条台词分叉；清理后剩 `003_012` 1 条正文 548 字略超 500 预算（动作密度高），其余清零；`find_divergences` 0/13；音色句玉帝/观音/悟空均已为正确新音色。
+- **修改**：见 5.183；当前视频版本 `vver_5cdd1aa4aaed`，当前脚本版本 `ver_d0a1db30ed34`（已恢复 breakdown）。
+- **效果**：`pytest tests/test_prompt_structure.py tests/test_crew_video.py tests/test_repair.py -q` **102 passed**；新版本 20 镜均 `needs_review`，`prompt_audit` 仅 1 条（003_012 过长）；台词分叉 0。
+- **费用**：一次 DP 生成对话模型调用（deepseek-flash，31.3s，输入约 2 批场景 + 风格/音色锚），预估 <¥0.5；未调用视频/图片/TTS；报告无 usage 字段，实扣以厂商账单为准。
+- **遗留**：`vver_5cdd1aa4aaed` 仍有 `shot_scene_003_012` 一条「正文 548 字 > 500 预算」提醒（原动作节拍本来偏密，建议人工审阅时压缩或拆镜）；新版本尚未逐镜人工批准/出片。

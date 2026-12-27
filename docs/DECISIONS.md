@@ -1542,6 +1542,8 @@ cogview（生图专用）、minimax（对话与视频共用一把 key，走视�
 <a id="d-43-提示词批准改为服务端硬闸门模型只能发起用户确认才生效"></a>
 ## D-43 提示词批准改为服务端硬闸门：模型只能发起，用户确认才生效 —— 已定（2026-11-11）
 
+> 补记（2026-12-26，D-125）：硬闸门只约束 Agent 工具链与确认卡；用户在工作台手动点出片/样片/重出视为批准当前提示词（前端先自动批准再提交），REST 侧与 `submit_video_job` 的 fail-closed 不变。
+
 **背景**：全面体检发现「批准 → 出片」这条花钱链路的约束全是提示词级的——
 `approve_video_prompts` 是普通工具，模型理论上可以同一轮自己批准、自己出片
 （8 步工具预算完全够）；小说原文会进上下文，注入面真实存在；编造拦截只拦
@@ -2958,6 +2960,8 @@ D-74（分镜页出片流程闸门）· `app/chat/tools/confirm.py` ·
 **什么时候该推翻**：接入真正的角色音色克隆（用户录样 / 专属 voice_id）后，样音只作兜底；参考音频时长上限随厂商变化时，预算表按实测重定。
 **相关**：D-18 · D-11 · `app/video/service.py` · `app/media/casting.py` · `app/skills/video-prompt-zh/SKILL.md`。
 
+**已被 D-120 取代（2026-12-24）**：「批次提交前先预生成整批说话人的样音作为默认音色锚」部分停止生效——默认改为描述驱动（固定音色块注入提示词）；样音桥仅在项目 `voice_anchor_mode=reference` 或显式 `reference_audios` 时启用。选角按年龄分池仍有效。
+
 <a id="d-90-短剧节奏按段落决策与55-95目标带"></a>
 ## D-90 短剧节奏：段落级扩写/压缩决策 + 55–95 秒目标带（2026-11-25）
 
@@ -3310,3 +3314,176 @@ D-74（分镜页出片流程闸门）· `app/chat/tools/confirm.py` ·
 **理由**：确定性、零花费、可单测，且认领映射随版本持久化，后续改稿/拆场不需要重新猜；文本匹配只服务老版本兼容，阈值用真实正负例校准（正例最低 0.357、负例最高 0.286）。
 
 **什么时候该推翻**：若事件需要跨多场精细归属或按节拍级追踪，改为场景/节拍级显式认领字段并做生成后一致性校验；若老版本兜底误报率在更多作品上不可接受，改为在版本详情上一次性离线重算并落库，而不是每次请求现算。
+
+
+## D-118 长期记忆 v2：降噪、来源引用与自动去重（2026-12-22）
+
+**背景**：Claude 四层记忆文章给出 dreaming/wiki 思路，但问剧本机库里 `memories` 共 5 条，其中 4 条 auto 有 3 条是重复的「批准了 N 个镜头——可以出片」例行操作日志（批准状态已由版本/批准记录权威落库）；自动记忆没有来源引用、没有更新时间，相同内容重复写入，`recall` 超过 20 条静默截断。真正的痛点是写入信号质量与可追溯性，不是检索/整理能力不足。
+
+**选项**：① 按 Anthropic 架构补齐 wiki 表示与后台 dreaming；② 先做确定性小改：只留不可推导的自动记忆、补来源引用与更新时间、自动写入幂等去重、修 recall 截断提示，dreaming 等量级/重复出现再提案式做；③ 不做。
+
+**决定**：选 ②。去掉「批准镜头提示词」的自动记忆写入（确认卡拍板、审阅接受/拒绝保留）；`memories` 增加 `source_ref_json`（确认卡记 `choice_id`，审阅记 `agent_run_id`/`action`）与 `updated_at`，老库启动补列并把旧行 `updated_at` 回填为 `created_at`；`add_memory(source="auto")` 在同一 kind/scope/归属/内容下幂等返回已有条目（用户停用过的同内容自动记忆不复活，用户手写记忆不去重）；`recall` 超过 20 条时显示总数并提示用 `search_memory`。
+
+**理由**：确定性、零额外模型调用、可单测；与 D-84「只注入目录、正文按需读」及「AI 只提议、人做决定」的边界一致。Anthropic 自己的实验也显示无差别记状态会过期拖累检索（Pokémon 413 文件仅 1 徽章 vs 10 文件 4 徽章），而 wiki 主要收益在大语料跨文档综合，我们当前量级不成立。
+
+**什么时候该推翻**：单个项目累计几十条 auto 记忆或出现可观测的重复/冲突/过期时，再加提案式「记忆整理」（只处理 `source="auto"`，输出合并/淘汰 diff，用户确认后落库，对照原始事件校验并保留溯源）；记忆量再大、关键词召回不足时升级 FTS/混合检索（D-84 触发条件）。跨会话 feedback 晋升为项目决定必须用户确认，不自动做。
+
+**相关**：`app/memory.py` · `app/store.py` · `app/chat/conductor.py` · `app/chat/tools/memory_tools.py` · `app/api/memory.py` · `tests/test_chat.py` · `tests/test_chat_confirm.py`。
+
+
+## D-119 摘要压缩增加字符水位触发与上下文构成日志（2026-12-22）
+
+**背景**：滚动摘要只按待压缩消息条数触发（`COMPRESS_TRIGGER=10`）；几条超长消息在条数未达阈值时不会进摘要，可能直接顶到轮内 120k 字符预算的兜底丢弃；同时缺少按系统提示/记忆/摘要/历史/本轮输入拆分的占用观测，调预算靠猜。对照 Anthropic 上下文工程：上下文是有限资源，压缩要有明确预算意识，原文仍是权威。
+
+**选项**：① 维持只按条数触发；② 增加待压缩段字符水位（达到一档摘要输入预算 12000 字）提前触发一档摘要，并在 `_prepare_turn` 记一笔内部构成日志；③ 引入 tiktoken 做精确 token 触发。
+
+**决定**：选 ②。复用既有 `SUMMARY_INPUT_CHAR_LIMIT=12000` 作为 `COMPRESS_CHAR_TRIGGER`：待压缩段条数不足 10 但字符合计达水位时也压缩一档（每轮仍最多一档，分段/锚点/失败保留原文机制不变）；`_prepare_turn` 以 INFO 记录总字数及系统提示/项目概况/记忆目录/摘要/历史/本轮输入分项（只记长度，不记内容，不进前端）。
+
+**理由**：不引入新依赖（全仓用字符近似 token 的既有口径），只在确实积压长内容时才多一次摘要调用，降低撞到 120k 兜底丢历史的概率；日志便于定位上下文膨胀。
+
+**什么时候该推翻**：多模型实测显示 12000 字水位过频或过疏时，改为按模型 token 预算或上下文比例水位；若需要用户侧查看占用，再设计产品级展示（仍遵循前端只展示创作成果的边界）。
+
+**相关**：`app/memory.py` · `app/chat/conductor.py` · `tests/test_context_limits.py` · `tests/test_chat.py`。
+
+**补记（2026-12-22）**：`compress_history_if_needed` 增加触发日志 `会话摘要触发 conversation=… trigger=count/char/partial（可组合为 count+char） pending=N条/M字 batch=… remaining=…条`，只记规模不记正文，用于校准水位。对本地历史回放显示：当前样本（8 线程 136 条、最长单条 1543 字）里 12,000 字水位从未触发，5 次摘要全由 10 条阈值触发；样本很小，结论仅作基线，见 DEVELOPMENT 5.174 / T-92。
+
+## D-120 声音默认改描述驱动音画同生（Toonflow 式），TTS 样音桥退为可选（2026-12-24）
+
+**背景**：用户提出「没有调用生成声音的 API，能不能直接用描述音画同生」，并让查 Toonflow 的技术。核对后确认：Toonflow 默认是视频模型原生音频（`generateAudio` 默认开）+ 提示词里严格的声音工程（底噪/带秒声事件/远近三层/收尾 + 固定音色块 + 台词原生标签），TTS 只作为 S6 后期补声/失败兜底；而我们当前默认在提交前用 MiniMax TTS 预生成每个角色的「音色样音」并作为 `reference_audios` 传给视频模型，既多了一次 TTS 调用和缓存资产，也让「描述驱动」的主路径一直没被真正验证。
+
+**选项**：① 维持现状（默认 TTS 样音桥）；② 默认改为描述驱动：角色固定音色块注入提示词 + 声音四层写作规范，不再自动合成 TTS 样音，`reference_audios` 仅显式提供或项目切 `voice_anchor_mode=reference` 时启用；③ 全面删除 TTS 配音/试听链路。
+
+**决定**：选 ②。新增 `app/media/audio_design.py`：
+
+- `build_voice_blocks(script, style)` 为每个角色生成确定性音色块（用户 `voice_notes` 最高优先 → 内置 8 音色固定描述 → 发现/克隆音色按 label + gender 兜底），中英文各自一套，同一角色逐镜逐字一致；
+- DP 装配提示词时把有台词角色的音色块作为 `{角色}的嗓音：…` 注入（中/英），无台词角色不写；音色块同时作为「已固定音色锚」传给 DP 的 LLM，要求不要另编；
+- `video-prompt-zh/en` 技能规则 9 改成声音四层（底噪/带秒事件/远近/收尾）+ 默认无配乐 + 固定音色块；
+- `voice_audios_for` / `prepare_voice_samples` 默认不合成 TTS 样音（需 `style.voice_anchor_mode="reference"` 才走旧桥）；`_intent_params_equal` 把「旧任务带样音 / 新意图为空」视为同意图（避免切模式重开批次重烧已成功镜头）。TTS 预览/克隆/dub 配音链路保留。
+
+**理由**：普通对白的人声本来就由视频模型音画同生，直接用提示词里的音色块 + 声音设计控制成本更低、也更接近模型的原生用法；参考音频留给克隆音色等需要保真音色的场景，不默认拖所有出片都调一次 TTS。
+
+**什么时候该推翻**：实测描述驱动的跨镜音色稳定性明显不如样音桥（同角色声音漂移），或目标视频模型的原生音频需要强参考音频才能出声时，把项目切回 `voice_anchor_mode="reference"` 或改默认为 reference；若后续接入真正的音色克隆服务，再评估让克隆角色单独走参考音频、其余角色走描述。
+
+**相关**：D-46 · D-47 · D-89 · `app/media/audio_design.py` · `app/crew/dp.py` · `app/video/service.py` · `app/agent/production.py` · `app/chat/tools/crew.py` · `app/skills/video-prompt-zh/SKILL.md` · `app/skills/video-prompt-en/SKILL.md` · `tests/test_audio_design.py` · `tests/test_voice_casting.py`。
+
+## D-121 支持用户给角色传入自己的参考音频（2026-12-24）
+
+**背景**：D-120 把默认音色锚改成描述驱动后，用户提出「要支持让用户能自己传入参考」——希望把自己录的样音/音频文件作为角色参考音色发给视频模型，而不是只能靠描述或系统自动生成的 TTS 样音。
+
+**选项**：① 只靠 `reference_audios` API 参数（对话/界面无入口）；② 在资产库给角色绑定参考音频素材（`video_style.voice_references[char_id] = {asset_id,url,name}`），出片时自动带进 `reference_audios`，默认描述模式也生效；③ 把用户参考音频强制转成 TTS 克隆再走描述。
+
+**决定**：选 ②。
+
+- 后端：`/api/projects/{id}/library` PATCH 的 character 增加 `reference_audio`（音频素材 id；空串清除），校验素材属于本项目、kind=audio、时长 2–15 秒（已探测时）；响应 characters 带 `reference_audio`。
+- 出片：`voice_audios_for` 先收集用户给单元说话人绑定的参考音频（不依赖 `voice_anchor_mode`，描述模式也发）；未绑定角色只有在 `voice_anchor_mode="reference"` 时才回退 TTS 样音；显式 `reference_audios` 仍优先不覆盖；厂商不支持参考音频时不发。
+- 入口：工作台「资产库」角色卡「参考音频」弹窗（上传本地音频或选已有音频/清除/试听）；「完整资产库」同功能；对话工具 `set_voice_reference(project_id, character, asset_id)` 支持绑定/清除。
+
+**理由**：普通角色默认仍由描述驱动，用户只有想保真某个嗓子的角色才需要额外给参考；参考音频属于角色资产、跟着作品走，出片与幂等比对待同一份来源。
+
+**什么时候该推翻**：若多数用户都要逐个角色传参考音频、描述驱动几乎不用，改为默认强制参考；若厂商支持更长的参考音频，放宽 2–15 秒与提交侧合计上限。
+
+**相关**：D-120 · `app/api/cast.py` · `app/media/library.py` · `app/video/service.py` · `app/chat/tools/asset.py` · `frontend/src/components/workbench/RolesView.vue` · `frontend/src/components/AssetPanel.vue` · `tests/test_reference_audio.py`。
+
+## D-122 生成图片必须下载入库，禁止只存厂商临时 URL（2026-12-25）
+
+**背景**：《大闹天宫·二郎神》前一天生成的 14 张定妆照/场景图（MiniMax-H3-Image）第二天在资产库全部裂图；且 Agent 读 `read_script(style)` 报告「角色定妆照一张都没有」，差点让用户重烧全部角色。核对发现两件事：① 生成结果直接存了 MiniMax CDN URL（带 `auth_key`，约 24 小时过期），从未下载到 `media_assets`；② `script_reader._style_text` 只查旧 `reference_images`，不看 `character_looks`，所以把已有定妆照误报为无。
+
+**决定**：① `build_reference_assets` 增加 `store/project_id`，生成/质检完成后把图片下载（或 data URI 解码）写入 `media_assets`（`kind=image, source=generation`），`reference_images`/`character_looks`/`location_states` 只存 `/api/assets/file/{asset_id}` 本地回放地址；下载/入库失败才降级保留原 URL 并告警。四个调用点（对话工具、production 流水线、api/cast 单造型/单状态、api/production 资产接口）全部传入 `store/project_id`。② `read_script(part="style")` 定妆图/场景图判定同时看 `character_looks` / `location_states`。
+
+**后果**：之前已过期的 14 张远程图无法从失效 URL 恢复，需要重新生成；新生成的图永久本地化，资产库与视频内联都不再受厂商链接过期影响。
+
+**什么时候该推翻**：厂商提供永久链接且写入 SLA 时可简化下载步骤；或改为落工作区文件并登记 `file_path`（当前用 DB BLOB，走既有 `/api/assets/file` 回放）。
+
+**相关**：`app/media/refs.py` · `app/chat/tools/script_reader.py` · `app/chat/tools/crew.py` · `app/agent/production.py` · `app/api/cast.py` · `app/api/production.py` · `tests/test_refs.py` · `tests/test_script_reader.py`。
+
+## D-123 工具轮次改软硬双预算 + 无进展熔断 + 收尾总结 + 技能跨轮常驻（2026-12-26）
+
+**背景**：用户反馈「修复」后每 8 步就被固定文案截断，说「继续」又来一次；实查 `conv_03b1667bd3d2` 两轮均 8 步 ≈7 秒，真实任务约 12–14 步，且每轮因技能状态清零白烧 2 步。8 步上限原本是防死循环，但它把「正常多步任务」也一刀切了。
+
+**选项**：① 只把 8 调到 16/24；② 软硬双预算 + 无进展熔断 + 撞线模型收尾总结 + 技能跨轮恢复 + 轨迹/上下文支撑；③ 取消所有上限，只靠 wall-clock。
+
+**决定**：选 ②。`MAX_TOOL_STEPS=32`、`SOFT_TOOL_STEPS=16`（软预算只注入一次内部提醒），硬上限时调一次不绑工具的收尾模型，模型不配合才退回固定文案；连续 3 步同工具同参数或连续 3 步全部失败触发熔断；本轮旧工具结果超过 80% 预算折叠到 400 字；wall clock 600s；已加载技能从最近落库事件跨轮恢复并重新注入正文（预算 24k 字）；跨轮轨迹摘要放宽到 24 条 / 120 字。
+
+**理由**：让「多少步算多」不再决定任务能否完成，而让「有没有进展」决定何时停；到上限也给用户一个模型写的进度总结而不是罐头话；技能跨轮恢复消除续跑时的无谓重载与失败调用。
+
+**什么时候该推翻**：真实模型冒烟显示 32 步经常烧出不可接受的成本或延迟 → 下调 hard/soft 或加按 token 的预算；模型在无进展熔断前就稳定陷入重复改写 → 调整熔断判定（不能只认完全相同的参数）；技能正文注入把上下文顶大 → 缩小注入预算或改只恢复最近 1–2 个技能。
+
+**相关**：`app/chat/loop.py` · `app/chat/conductor.py` · `tests/test_loop.py` · `tests/test_context_limits.py` · `tests/test_chat.py` · `docs/DEVELOPMENT.md` 5.175 / T-93 · 取代原 8 步口径（DEVELOPMENT 5.24 仅保留历史记录）。
+
+## D-124 提示词审计改口径：只量正文、真名轴线、场景锚-正文地点核对；地点推断不看目的/冲突（2026-12-26）
+
+**背景**：20 镜里 17 镜挂黄标，逐条核对多为误报（250 字长度口径过期、手持道具误报、焦外/案后误当角色名），而真正会导致成片场景错乱的 8 镜场景锚错配反而没报。根因之一是地点推断把 purpose/conflict 里提到的异地名词（「蟠桃会玉盘」「观音举荐灌江口杨戬」）当成本场地点。
+
+**选项**：① 直接关掉所有提示词审计；② 只修误报正则、长度预算不调；③ 审计口径按当前格式重定，并补场景锚-正文一致性校验；地点推断改只认画面动作/节拍、第一分句优先；同时在装配层自动去重子句、对已有项目做版本化数据修复。
+
+**决定**：选 ③。长度只量去掉环境/人物锚、风格段与色板后的可控正文，单分镜预算 500 字、每多机位 +200；手持强匹配限定为机身晃动/手持晃动等搭配；轴线检查传剧本真实角色名只认名单；重复检测先剥锚块，装配层新增 `_dedupe_clauses` 去跨句子重复子句；`infer_scene_location` 用动作/节拍（不含 purpose/conflict，动作/画面节拍为空才退回）且 `_best_full_name` 优先第一分句；`refresh_prompt_audits` 接 `script`/`character_names`/`location_names`，新增锚-正文前 60 字地点不一致告警。
+
+**理由**：审计的价值在于「报了就会影响出片」；口径过期会把审阅者训练成无视角标。地点锚串场则会同时下发「灌江口江水晨雾」和「天庭白玉殿宇」两套场景指令，比字数更该拦。
+
+**什么时候该推翻**：真实出片对照显示 300 字以上正文仍稳定导致尾部台词被忽略 → 下调正文预算或按内容类型分别设预算；`_dedupe_clauses` 误删正文中被设计为重复的短句 → 收紧 min_len 或加入白名单；地点一致性别只看前 60 字在场景描述后置的格式下漏报 → 改为按地点锚覆盖窗判定。
+
+**相关**：`app/crew/dramaturgy.py` · `app/crew/dp.py` · `app/pipeline/generation.py` · `app/api/video.py` · `app/chat/approvals.py` · `app/chat/tools/video.py` · `tests/test_dramaturgy.py` · `tests/test_prompt_structure.py` · `tests/test_location_resolution.py` · `docs/DEVELOPMENT.md` 5.176 / T-93。
+
+## D-125 提示词批准闸门分层：Agent 工具链走确认卡，用户手动出片自动批准（2026-12-26）
+
+**背景**：用户反馈工作台分镜页在提示词未批准时所有出片按钮都禁用，手动点击也操作不了；确认卡本该是 Agent 环节防止模型越权花钱的，不该拦住用户自己。
+
+**选项**：① 保持现状（所有出片都要先手动点「批准并解锁出片」）；② 完全拆掉批准闸门；③ 分层：Agent 工具链继续走 D-43 确认卡与 service fail-closed；用户在工作台手动点生成样片/生成成片/重出时，前端先把当前看到的提示词自动批准（沿用既有审阅接口生成新版本），再提交，两步确认仍保留。
+
+**决定**：选 ③。`approveForManualSubmit` 负责自动批准并刷新当前视频版本；`ClipsView` 去掉 `!isApprovedOf` 禁用与拦截；Agent 侧 `approve_video_prompts` → 确认卡 → `apply_approval` → `submit_video_job` 路径与后端 409 闸门完全不变。
+
+**理由**：D-43 防的是模型自作主张批准并出片，不是防用户；用户在界面上点「生成成片」并完成两步确认本身就是明确的人工批准，再点一次「批准」只是多余摩擦。
+
+**什么时候该推翻**：如果出现无鉴权的远程 API 调用者能借 `/video/generate` 绕过批准，应在 REST 层加来源标记而不是退回到拦住手动 UI；若用户希望手动出片前仍逐条看审计项，可改回「首次点击展开审阅器」的轻提示。
+
+**相关**：D-43（补记分层） · `frontend/src/stores/app.js` · `frontend/src/components/workbench/ClipsView.vue` · `docs/DEVELOPMENT.md` 5.179。
+
+## D-126 角色性别进入故事圣经契约，选角对性别-音色冲突告警（2026-12-26）
+
+**背景**：观音被配成磁性男声、玉帝被配成学生男声；根因是故事圣经人物契约不含 `gender`，7 个角色全部 `unknown`，自动选角全默认男声后写入 `voice_casting` 被当成人类指定永久固化。
+
+**决定**：`_CharacterIn` 增加 `gender` 字段，故事圣经 / 缺结构重试提示词要求每个角色输出 `male|female|unknown`；`generate_script` 把 gender 带入 `Character`；`cast_script` 在显式 `voice_casting` 与角色已知性别冲突时追加 warnings（不偷偷改用户显式选角）；当前项目一次性修脚本性别、`voice_casting`/`voice_labels`/`voice_notes` 与已有提示词的音色句。
+
+**什么时候该推翻**：若 `voice_casting` 需要区分「自动写入」与「人工指定」才能安全自愈，应新增来源标记而不是覆盖整张表；若角色性别识别继续出错，改为在资产库提供显式性别选择并以此覆盖。
+
+**相关**：`app/pipeline/generation.py` · `app/media/casting.py` · `app/media/audio_design.py` · `tests/test_cast.py` · `docs/DEVELOPMENT.md` 5.177。
+
+## D-127 提示词装配/审计/编辑补齐确定性护栏（2026-12-26）
+
+**背景**：逐条审阅 20 镜提示词发现：003_013 camera=tilt 但正文写「固定机位」；004_020 把画外「看向观音方向」注进人物锚；004/003 开头重抄环境锚短句；组头 `group_prompt` 跨 Shot 被审计混判；4 秒 5 短语过载镜头未被拆分；`edit_shot_prompt` 整段重写丢锚；环境锚写剧情结果态。根因是这些约束只靠 LLM 提示词，没有代码兜底。
+
+**决定**：
+- DP：`_strip_offscreen_mentions` 让 focus 忽略「看向 X / X 方向」；`_fix_camera_contradiction` 在 camera 非 static 时去掉「固定机位」；锚底账子句去重 min_len=4。
+- 审计：`_shot_segments` 按机位段判运镜/固定冲突/手持/重复（组提示词预算 500×机位数）；新增「固定机位与运镜冲突」与「向上摇/向下摇」；排除「距镜头拉远」；`strip_anchor_blocks` 去头部锚；`prompt_structure_issues` 为编辑工具做锚/声层/官方台词句式回归校验。
+- 生成规则：`MAX_PHRASES_BEFORE_SPLIT` 5→4；`repair.py` 台词动词补 `开口斥责/开口下令`；SKILL 补静态环境锚、固定机位只在 path 为空时写、人物锚只列画内主体、4 秒单事件。
+- 数据修复：当前项目 20 镜 video_prompt + 4 组 group_prompt 重折叠，恢复 005/007/008 完整装配。
+
+**什么时候该推翻**：新规则在真实模型产出上误报超过 5% 时放宽/加例外；组提示词后续改成不折叠时移除按段审计；导演拆分阈值 4 在真实新剧本上产生过碎镜头时回调。
+
+**相关**：`app/crew/dramaturgy.py` · `app/crew/dp.py` · `app/crew/director.py` · `app/chat/tools/video.py` · `app/pipeline/repair.py` · `app/skills/style-guide/SKILL.md` · `app/skills/video-prompt-zh/SKILL.md` · `app/skills/video-prompt-en/SKILL.md` · `app/skills/director-breakdown/SKILL.md` · `docs/DEVELOPMENT.md` 5.178 / T-94。
+
+## D-128 导演侧景别/细节/动作厚度改确定性闸门兜底（2026-12-26）
+
+**背景**：T-95 在线 eval 显示剩余 critical 全部来自导演拆解（DIR-01/10/12/13）；这些检查已在 `_validate_continuity` 回喂三轮，但模型仍不照做。与 `enforce_motion_ratio`（D-50）同款问题：提示词规则管不住的部分需要代码兜底。
+
+**决定**：新增 `enforce_shot_type_mix`（特写≤40%、至少一个 wide）、`enforce_action_floor`（过薄动作≤30%）、`enforce_detail_floor`（final_frame + 至少两类物理细节），放在导演两个输出分支的确定性闸门链里，只补缺失字段/降档景别，不改模型已写的光线/背景描述。
+
+**理由**：这三个缺陷会直接让成片指向畸形或 PPT 循环，且已有明确阈值；代码兜底比无限增加 critique 轮次更便宜，也不依赖模型遵守率。
+
+**什么时候该推翻**：真实成片显示自动补的通用主光/环境声/位移句在镜头里显得生硬时，改为回吐到导演重拆而不是直接落库，或让美术/摄影阶段覆盖；若模型遵守率显著提升，可把闸门降为只读告警。
+
+**相关**：`app/crew/director.py` · `tests/test_director_guard.py` · `evals/reports/prompt-after-quality-fixes-20261226.json` · `docs/DEVELOPMENT.md` 5.180 / T-95。
+
+## D-129 收尾两类 warn：导演短镜时长地板 + 导演/美术光源口径统一（2026-12-26）
+
+**背景**：T-96 第二轮在线 eval 已 11/11 通过（critical=0），但 `LNG-04`（导演 lighting 与美术风格指南光源互斥）43 条、`DIR-03`（未分组单镜 3 秒）14 条仍偏高。原因一是美术指导调用方没传导演分镜光线且出指南后无对账，二是导演闸门链只有时长上限/预算闸门、没有单镜 4 秒地板。
+
+**决定**：
+- 新建 `app/crew/lighting.py` 作为光源词表/光源句抽取/对账唯一实现，`evals/assertions.py` 改为引用它；`lighting_notes_for_art` 把分镜光线摘要传给美术指导；`reconcile_director_lighting` 在风格指南生成后把互斥光源词替换成指南主光源（保方位与明暗）。接入生产 style_node、对话 `generate_style_guide`、eval runner。
+- 新增 `enforce_min_shot_duration`：未分组单镜 <4 秒抬到 4 秒，放在 `enforce_duration_budget` 之前，让预算闸门压别的长镜兜总时长。
+
+**理由**：LNG-04 的根因是两层各定一套光源，传数据 + 确定性对账比再多一轮 critique 可靠；DIR-03 是厂商 4 秒硬下限，闸门链里缺地板。
+
+**什么时候该推翻**：若对账把镜头光线改得语义生硬（例如把「窗边剪影」改成「台灯剪影」），改为只回吐告警让美术重写；若厂商支持 <4 秒单镜，去掉时长地板。
+
+**相关**：`app/crew/lighting.py` · `app/crew/director.py` · `app/agent/production.py` · `app/chat/tools/crew.py` · `evals/runner.py` · `evals/assertions.py` · `tests/test_director_guard.py` · `docs/DEVELOPMENT.md` 5.181 / T-97。

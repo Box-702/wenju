@@ -294,7 +294,9 @@ def _intent_params_equal(stored: dict[str, Any], effective: dict[str, Any]) -> b
         # 不一样。老任务一律认同意图，否则每次重开批次都会把上线前的成功
         # 镜头重新烧一遍（《替身v2》16 镜 ≈ ¥85 的实弹就埋在这）。
         # 存过（非空）而两边不同 = 真换过音色，判成新意图。
-        if key == "reference_audios" and s is None:
+        # D-120：切到描述驱动后新意图 reference_audios 为空（e is None）——
+        # 旧任务（曾带样音）与描叙驱动也是同一件事，不重烧。
+        if key == "reference_audios" and (s is None or e is None):
             continue
         return False
     return True
@@ -768,21 +770,74 @@ def _voice_sample(store: Any, project_id: str, char_id: str, voice_id: str,
     return f"/api/assets/file/{asset_id}"
 
 
+def _reference_audio_enabled(store: Any, project_id: str) -> bool:
+    """音色锚模式：默认 description（描述驱动，不再自动烧 TTS 样音）。
+
+    D-120：默认走 Toonflow 式音色块注入提示词；只有项目显式把
+    video_style.voice_anchor_mode 设为 "reference" 才回到旧的
+    TTS 音色样音 → reference_audio 桥。显式 reference_audios 参数不受此限。
+    """
+    try:
+        style = store.get_video_style(project_id) or {}
+    except Exception:  # noqa: BLE001
+        return False
+    return str(style.get("voice_anchor_mode") or "").strip().lower() == "reference"
+
+
+def _user_voice_reference(
+    store: Any, project_id: str, char_id: str, *, style: dict[str, Any] | None = None,
+) -> str:
+    """用户给这个角色传入的参考音频 URL（没有返回空串）。
+
+    存在 video_style.voice_references[char_id] = {asset_id, url, name}；
+    兼容只存 asset_id 或只存 URL 的老形态。任何异常都当作没绑定。
+    """
+    try:
+        style = style if style is not None else (store.get_video_style(project_id) or {})
+    except Exception:  # noqa: BLE001
+        return ""
+    refs = style.get("voice_references") or {}
+    entry = refs.get(char_id)
+    if not entry:
+        return ""
+    url, aid = "", ""
+    if isinstance(entry, dict):
+        url = str(entry.get("url") or "").strip()
+        aid = str(entry.get("asset_id") or "").strip()
+    else:
+        raw = str(entry or "").strip()
+        if raw.startswith(("/api/", "http://", "https://", "data:")):
+            url = raw
+        else:
+            aid = raw
+    if url:
+        return url
+    if aid and hasattr(store, "get_asset"):
+        asset = store.get_asset(aid)
+        if asset is not None and getattr(asset, "kind", "") == "audio" and asset.url:
+            return str(asset.url)
+    return ""
+
+
 def voice_audios_for(
     store: Any, project_id: str, shot_plan: list[dict[str, Any]], shot_id: str,
     script: Any, *, provider: str = "", stored_params: dict[str, Any] | None = None,
     synthesize: bool = True,
 ) -> list[str]:
-    """该提交单元该带的音色样音（≤3）；不适用时返回空列表。
+    """该提交单元该带的参考音频（≤3）；不适用时返回空列表。
 
     音色规范（2026-11-20）：native 音画同生下视频模型没有 voice_id 字段，
     唯一能把「该角色用什么嗓子」传进去的通道是 reference_audio——传该角色
     音色的样音，模型生成的台词人声向它靠（Seedance 2.0 官方：≤3 段、
     单段 2–15s、必须同时带 ≥1 张图或视频——定妆图回填保证了这条）。
 
-    只在满足全部条件时给：① 厂商声明了参考音频能力（VideoProvider.
-    supports_reference_audio，MiniMax/方舟为真）；② 调用方没显式给过
-    reference_audios（显式优先，不覆盖）；③ 有剧本（说话人要从节拍里解析）。
+    D-120/D-121 的优先级：
+      ① 厂商声明支持参考音频（MiniMax/方舟为真）；
+      ② 调用方显式传入 reference_audios 时不覆盖；
+      ③ 用户给角色传入的参考音频（voice_style.voice_references）**总是优先**，
+         描述模式也会带上；
+      ④ 没绑参考的角色：只有项目切到 `voice_anchor_mode="reference"` 才回到
+         TTS 音色样音桥；默认描述驱动不调 TTS。
     任何一步失败返回空——音色锚是锦上添花，绝不阻断出片。
 
     提交侧与比对侧（_unit_intent）共用这一份口径：回填进了 stored_params 的
@@ -796,6 +851,21 @@ def voice_audios_for(
     if script is None or not shot_plan:
         return []
     try:
+        style = store.get_video_style(project_id) or {}
+        speakers = _shot_speakers(shot_plan, shot_id, script)
+        audios: list[str] = []
+        unbound: list[str] = []
+        for cid in speakers:
+            url = _user_voice_reference(store, project_id, cid, style=style)
+            if url:
+                if url not in audios:
+                    audios.append(url)
+            else:
+                unbound.append(cid)
+        if len(audios) >= 3 or not unbound:
+            return audios[:3]
+        if not _reference_audio_enabled(store, project_id):
+            return audios[:3]
         if synthesize:
             # 提交侧：自动选角先落库（resolve_casting 纯读拿不到推断结果的持久化），
             # 只在 voice_casting 缺该角色时补，人工指定的不动。
@@ -808,10 +878,8 @@ def voice_audios_for(
 
             cast = resolve_casting(store, project_id, script)
         casting_map = {m.char_id: m.voice_id for m in cast.members if m.char_id}
-        audios: list[str] = []
-        speakers = _shot_speakers(shot_plan, shot_id, script)
         budget = _sample_char_budget(len(speakers))
-        for cid in speakers:
+        for cid in unbound:
             url = _voice_sample(store, project_id, cid, casting_map.get(cid, ""),
                                 text=_character_lines(script, cid, max_chars=budget),
                                 create=synthesize)
@@ -1298,15 +1366,21 @@ def prepare_voice_samples(
         return []
     try:
         store = deps.store()
+        if not _reference_audio_enabled(store, project_id):
+            return []
         from ..media.casting import cast_and_persist
 
         cast = cast_and_persist(store, project_id, script)
         casting_map = {m.char_id: m.voice_id for m in cast.members if m.char_id}
+        style = store.get_video_style(project_id) or {}
         ready: list[str] = []
         for sid in shot_ids:
             speakers = _shot_speakers(shot_plan, sid, script)
             budget = _sample_char_budget(len(speakers))
             for cid in speakers:
+                # 用户已给角色传入参考音频的，不必再合成 TTS 样音
+                if _user_voice_reference(store, project_id, cid, style=style):
+                    continue
                 voice_id = casting_map.get(cid, "")
                 url = _voice_sample(
                     store, project_id, cid, voice_id,

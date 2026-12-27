@@ -33,9 +33,12 @@ from ..domain import Script, assign_dialogue_ranges
 # 说话动词挂冒号 + 引号包台词。中英两套动词表。
 # 说话人字符集**不含句读**——否则「掌柜的手提笔。掌柜说话」会把前句整个
 # 吞成说话人，替换时连动作描写一起毁掉（2026-11-20 测试实测）。
-_SPEECH_VERBS = "说话|说道|开口说|低声说|轻声说|念|喊|叫道|问道|回答|说"
+_SPEECH_VERBS = (
+    "开口斥责|开口下令|开口说话|开口问|开口说|低声说|轻声说|沉声说|低声问|轻声问"
+    "|说话|说道|开口|斥责|下令|喝道|怒喝|念|喊|叫道|问道|回答|说"
+)
 _DLG_RE_ZH = re.compile(
-    rf"(?P<speaker>[\u4e00-\u9fffA-Za-z0-9·@()（）\-]{{0,24}})"
+    rf"(?P<speaker>[\u4e00-\u9fffA-Za-z0-9·@()（）\-]{{0,24}}?)"
     rf"(?P<verb>{_SPEECH_VERBS})\s*[:：]\s*[「『“\"](?P<text>[^」』”\"]+)[」』”\"]"
 )
 # 英文句式：`Name says: "line"` / `Name (whispers): "line"`。
@@ -89,16 +92,43 @@ def prompt_has_english(prompt: str) -> bool:
 
 
 def extract_prompt_dialogue(prompt: str) -> list[tuple[str, str]]:
-    """提示词里逐条官方句式台词：[(说话人, 台词), ...]（按出现顺序）。"""
-    rx = _DLG_RE_EN if prompt_has_english(prompt) else _DLG_RE_ZH
-    out: list[tuple[str, str]] = []
-    for m in rx.finditer(prompt or ""):
+    """提示词里逐条官方句式台词：[(说话人, 台词), ...]（按出现顺序）。
+
+    先按「说话人+说话动词+冒号+引号」精确提取；再兜底认**任意冒号挂引号**
+    （dramaturgy 的官方句式判据也是「引号前是冒号」）。2026-12-27 重跑实测
+    模型写「他开口喊话，一口气说完：「…」」「她微微侧首，垂眸，开口举荐，
+    语速舒缓，一口气说完：「…」」——引号是官方句式但动词不在固定表里，旧
+    正则认不出会误报「台词缺失」。
+    """
+    text_in = prompt or ""
+    if prompt_has_english(text_in):
+        out: list[tuple[str, str]] = []
+        for m in _DLG_RE_EN.finditer(text_in):
+            text = (m.group("text") or "").strip()
+            if text:
+                out.append(((m.groupdict().get("speaker") or "").strip(), text))
+        return out
+    found: list[tuple[int, str, str]] = []
+    spans: list[tuple[int, int]] = []
+    for m in _DLG_RE_ZH.finditer(text_in):
         text = (m.group("text") or "").strip()
         if not text:
             continue
-        speaker = (m.groupdict().get("speaker") or "").strip()
-        out.append((speaker, text))
-    return out
+        spans.append((m.start(), m.end()))
+        found.append((m.start(), (m.groupdict().get("speaker") or "").strip(), text))
+    generic = re.compile(
+        r"(?P<head>[^，。；：\n]{0,24}?)[:：]\s*[「『“\"](?P<text>[^」』”\"]+)[」』”\"]"
+    )
+    for m in generic.finditer(text_in):
+        if any(s < m.end() and m.start() < e for s, e in spans):
+            continue
+        text = (m.group("text") or "").strip()
+        if not text:
+            continue
+        spans.append((m.start(), m.end()))
+        found.append((m.start(), (m.group("head") or "").strip(), text))
+    found.sort(key=lambda item: item[0])
+    return [(speaker, text) for _, speaker, text in found]
 
 
 def expected_dialogue(script: Script, shot_dicts: list[dict[str, Any]]) -> dict[str, list[tuple[str, str]]]:

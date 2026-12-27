@@ -157,6 +157,23 @@ def test_style_reports_visual_assets_by_name(store, llm, project_with_script):
     assert "阿姐｜（未登记）" in out
 
 
+def test_style_reports_character_looks_images(store, llm, project_with_script):
+    """定妆图落在 character_looks 里也要报「有」，不能只看 legacy reference_images。"""
+    p = project_with_script
+    store.merge_video_style(p.id, {
+        "character_appearances": {"char_lingran": "三十岁男性"},
+        "character_looks": {
+            "look_char_lingran_base": {
+                "id": "look_char_lingran_base", "character_id": "char_lingran",
+                "name": "基础造型", "image": "/api/assets/file/asset_x", "status": "ready",
+            },
+        },
+    })
+    tools = _tools(store, llm)
+    out = tools["read_script"].invoke({"project_id": p.id, "part": "style"})
+    assert "林然｜造型：三十岁男性；定妆图：有" in out
+
+
 def test_project_id_defaults_to_current_conversation(store, llm, project_with_script):
     """模型经常漏传 project_id——缺省必须落回本轮作品而不是报错。"""
     tools = _tools(store, llm, project_id=project_with_script.id)

@@ -85,6 +85,7 @@ def build_chat_tools(
         "create_location_state": "asset-generation",
         "select_location_state": "asset-generation",
         "clone_voice": "asset-generation", "attach_asset": "asset-generation",
+        "set_voice_reference": "asset-generation",
         "start_production": "production-delivery", "import_storyboard": "production-delivery",
         "approve_video_prompts": "production-delivery", "submit_videos": "production-delivery",
         "generate_video": "production-delivery", "rerun_video": "production-delivery",

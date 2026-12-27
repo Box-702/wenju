@@ -93,7 +93,8 @@ async def upload_asset(project_id: str, file: UploadFile = File(...)) -> dict[st
     asset = deps.store().add_asset(
         project_id, kind=kind, name=original, source="upload",
         url=f"/api/assets/file/{asset_id}", id=asset_id, content=payload,
-        duration_sec=probe.duration_seconds(payload, original) if kind == "video" else None,
+        duration_sec=(probe.duration_seconds(payload, original)
+                      if kind in ("video", "audio") else None),
     )
     return _asset_dict(asset)
 

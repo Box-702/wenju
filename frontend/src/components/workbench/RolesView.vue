@@ -6,14 +6,14 @@
 // 本页照这个形态重做（旧版只是包一层 AssetPanel，观感差距太大）：
 //   - tab：角色 / 场景 / 图片 / 视频 / 音频，计数来自 library + assets；
 //   - 上方是作品资产与产出图，下方是单图生成输入区；
-//   - 大卡网格：角色卡 = 定妆照大图 + 名字 + 音色 chip + 缺图虚线占位 +
+//   - 大卡网格：角色卡 = 定妆照大图 + 名字 + 音色 chip（点一下试听）+ 缺图虚线占位 +
 //     本地上传绑定（images/upload → PATCH library）；场景卡同构；媒体卡直接预览。
-// 音色试听/克隆/演员库等深功能仍在「完整资产库」（AssetPanel 全屏页）里，
+// 音色克隆/演员库等深功能仍在「完整资产库」（AssetPanel 全屏页）里，
 // 本页是即梦式的第一眼视图。
 // =====================================================================
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import AppIcon from '../AppIcon.vue'
-import { api } from '../../api'
+import { api, uploadAsset } from '../../api'
 import { store, notify, toggleAgentPanel } from '../../stores/app'
 
 const chars = ref([])
@@ -39,6 +39,10 @@ const quality = ref('1K')
 const creatorOpen = ref(false)
 const assetPickerOpen = ref(false)
 const pickerTarget = ref(null)
+const refAudioOpen = ref(false)
+const refAudioTarget = ref(null)
+const refAudioInput = ref(null)
+const refAudioBusy = ref(false)
 const menuFor = ref('')
 const menuTarget = ref(null)
 
@@ -129,6 +133,58 @@ const missingList = computed(() => {
   const list = tab.value === 'characters' ? chars.value : locs.value
   return list.filter(x => !x.has_image).map(x => x.name)
 })
+
+// ---- 角色参考音频（D-121）：用户自己上传/选择一段 2–15 秒音频，出片时优先发给视频模型 ----
+const audioAssets = computed(() => assets.value.filter(a => a.kind === 'audio'))
+function fmtAudioDur(sec) {
+  const s = Number(sec)
+  if (!Number.isFinite(s) || s <= 0) return ''
+  return `${s.toFixed(1)}s`
+}
+function openRefAudio(c) {
+  refAudioTarget.value = c
+  refAudioOpen.value = true
+}
+function playAudioRef(url, name = '') {
+  if (!url) return
+  store.assetPreview = { id: '', name: name || '参考音频', kind: 'audio', audio: url, image: '', video: '' }
+}
+async function bindReferenceAudio(asset) {
+  const t = refAudioTarget.value
+  if (!t || !store.pid) return
+  refAudioBusy.value = true
+  try {
+    await api(`/projects/${store.pid}/library`, 'PATCH', {
+      characters: { [t.name]: { reference_audio: asset ? asset.id : '' } },
+    })
+    notify(asset
+      ? `已把「${t.name}」的参考音频设为「${asset.name || '这段音频'}」`
+      : `已清除「${t.name}」的参考音频`, 'ok')
+    refAudioOpen.value = false
+    refAudioTarget.value = null
+    await refresh()
+    store.assetRefreshSeq += 1
+  } catch (e) {
+    notify(`设置参考音频失败：${e.message}`, 'error')
+  } finally {
+    refAudioBusy.value = false
+  }
+}
+async function onRefAudioPicked(e) {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  if (!file || !store.pid) return
+  refAudioBusy.value = true
+  try {
+    const uploaded = await uploadAsset(store.pid, file)
+    await refresh()
+    const fresh = audioAssets.value.find(a => a.id === uploaded.id) || uploaded
+    await bindReferenceAudio(fresh)
+  } catch (err) {
+    notify(`上传音频失败：${err.message}`, 'error')
+    refAudioBusy.value = false
+  }
+}
 function askBatchImages() {
   if (!missingList.value.length) return
   if (!store.agentOpen) toggleAgentPanel()
@@ -313,6 +369,59 @@ async function pollGenTask() {
   }
 }
 onBeforeUnmount(() => clearInterval(pollTimer))
+
+// ---- 音色试听：点角色卡上的音色 chip，用当前音色读一句样音 ----
+const previewing = ref('')
+let previewAudio = null
+let previewSeq = 0
+function stopPreview() {
+  previewSeq += 1
+  if (previewAudio) {
+    previewAudio.pause()
+    URL.revokeObjectURL(previewAudio.src)
+    previewAudio = null
+  }
+  previewing.value = ''
+}
+async function previewVoice(a) {
+  if (!a.voice_id) {
+    notify('这个角色还没有音色，可在「完整资产库」里指定或生成音色', 'info')
+    return
+  }
+  if (previewing.value === a.char_id) { stopPreview(); return }
+  stopPreview()
+  const seq = ++previewSeq
+  previewing.value = a.char_id
+  try {
+    const res = await fetch(`/api/projects/${store.pid}/library/preview`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ voice_id: a.voice_id, gender: a.gender, text: '' }),
+    })
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}))
+      throw new Error(j.detail || res.statusText)
+    }
+    const url = URL.createObjectURL(await res.blob())
+    if (seq !== previewSeq) { URL.revokeObjectURL(url); return }
+    const audio = new Audio(url)
+    previewAudio = audio
+    const finish = () => {
+      if (previewAudio !== audio) return
+      URL.revokeObjectURL(url)
+      previewAudio = null
+      previewing.value = ''
+    }
+    audio.onended = finish
+    audio.onerror = finish
+    await audio.play()
+  } catch (e) {
+    if (seq !== previewSeq) return
+    notify(`试听失败：${e.message}`, 'error')
+    stopPreview()
+  }
+}
+onBeforeUnmount(stopPreview)
 function resumeGenTask() {
   if (genTaskProjectId !== store.pid) {
     clearInterval(pollTimer); pollTimer = null
@@ -512,9 +621,21 @@ function askNewCharacter() {
             <em v-if="tab === 'characters' && a.role === 'protagonist'" class="tag-lead">主角</em>
           </p>
           <p class="card-sub">
-            <span v-if="tab === 'characters'" class="voice-chip">
-              <AppIcon name="sound" /> {{ a.voice_label || '未配音色' }}
-            </span>
+            <template v-if="tab === 'characters'">
+              <button
+                v-if="a.voice_id"
+                class="voice-chip clickable"
+                :class="{ playing: previewing === a.char_id }"
+                type="button"
+                :title="'点击试听音色（' + (a.voice_label || '未指定') + '）'"
+                @click.stop="previewVoice(a)"
+              >
+                <AppIcon name="sound" /> {{ previewing === a.char_id ? '播放中…' : (a.voice_label || '未配音色') }}
+              </button>
+              <span v-else class="voice-chip">
+                <AppIcon name="sound" /> 未配音色
+              </span>
+            </template>
             <span v-else>{{ a.scenes || 0 }} 场戏</span>
           </p>
           <details v-if="tab === 'characters'" class="look-details" @click.stop>
@@ -544,6 +665,11 @@ function askNewCharacter() {
               :title="tab === 'characters' ? '本地上传图片并绑定为该角色形象' : '本地上传图片并绑定为该场景图'"
               @click="pickUpload({ id: a.char_id || a.loc_id, kind: tab === 'characters' ? 'character' : 'location', name: a.name })">
               <AppIcon name="upload" /> 上传
+            </button>
+            <button v-if="tab === 'characters'" class="mini" :class="{ 'ref-on': !!a.reference_audio }" type="button"
+              :title="a.reference_audio ? '已设参考音频，点击更换或清除' : '给这个角色传入一段参考音频（出片时发给视频模型）'"
+              @click="openRefAudio(a)">
+              <AppIcon name="sound" /> {{ a.reference_audio ? '参考音已设' : '参考音频' }}
             </button>
           </div>
         </div>
@@ -683,6 +809,46 @@ function askNewCharacter() {
         </form>
       </div>
     </div>
+
+    <!-- 角色参考音频：上传或选择已有音频作为出片时的参考音色 -->
+    <div v-if="refAudioOpen" class="asset-modal-backdrop" @click.self="refAudioOpen = false">
+      <div class="asset-modal ref-audio-modal">
+        <header class="asset-modal-head">
+          <div>
+            <strong>角色参考音频</strong>
+            <span>{{ refAudioTarget?.name || '' }}</span>
+          </div>
+          <button class="ghost small" type="button" @click="refAudioOpen = false">关闭</button>
+        </header>
+        <p class="ref-audio-hint">
+          选择或上传一段 2–15 秒的音频（自己的录音 / 样音）。出片时会作为这个角色的参考音色发给视频模型，
+          优先于默认音色描述；清除后回到描述驱动音色。
+        </p>
+        <div class="ref-audio-actions">
+          <button class="ghost small" type="button" :disabled="refAudioBusy" @click="refAudioInput?.click()">
+            <AppIcon name="upload" /> {{ refAudioBusy ? '处理中…' : '上传音频' }}
+          </button>
+          <button v-if="refAudioTarget?.reference_audio" class="ghost small" type="button"
+            :disabled="refAudioBusy" @click="bindReferenceAudio(null)">清除参考音频</button>
+          <input ref="refAudioInput" type="file" accept="audio/*" hidden @change="onRefAudioPicked" />
+        </div>
+        <div v-if="refAudioTarget?.reference_audio" class="ref-audio-current">
+          <span>当前：{{ refAudioTarget.reference_audio.name || '已设置的参考音频' }}</span>
+          <button class="mini" type="button" :disabled="!refAudioTarget.reference_audio.url"
+            @click="playAudioRef(refAudioTarget.reference_audio.url, refAudioTarget.reference_audio.name)">试听</button>
+        </div>
+        <div v-if="audioAssets.length" class="ref-audio-list">
+          <button v-for="a in audioAssets" :key="a.id" type="button" class="ref-audio-item"
+            :class="{ on: a.id === refAudioTarget?.reference_audio?.asset_id }"
+            :disabled="refAudioBusy" @click="bindReferenceAudio(a)">
+            <AppIcon name="sound" />
+            <span class="ref-audio-name">{{ a.name || '未命名音频' }}</span>
+            <span v-if="a.duration_sec" class="ref-audio-dur">{{ fmtAudioDur(a.duration_sec) }}</span>
+          </button>
+        </div>
+        <p v-else class="rl-state">资产库里还没有音频素材，点「上传音频」导入一段。</p>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -816,11 +982,34 @@ function askNewCharacter() {
   border: 1px solid var(--line); background: var(--surface-2);
   font-size: 11px; color: var(--muted);
 }
+.voice-chip.clickable { cursor: pointer; font: inherit; font-size: 11px; }
+.voice-chip.clickable:hover { color: var(--ink); border-color: var(--line-strong); background: var(--sel-bg); }
+.voice-chip.playing { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 .voice-chip :deep(svg) { width: 11px; height: 11px; }
 .card-foot { margin-top: 2px; }
 .card-foot { display: flex; gap: 6px; flex-wrap: wrap; }
 .select-asset { background: var(--accent-soft); color: var(--accent); }
 .select-asset:hover:not(:disabled) { background: rgba(64, 158, 255, .22); color: #fff; }
+.mini.ref-on { color: var(--accent); background: var(--accent-soft); }
+.ref-audio-modal { width: min(520px, 92vw); }
+.ref-audio-hint { margin: 8px 0 10px; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.ref-audio-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.ref-audio-current {
+  display: flex; align-items: center; gap: 8px; margin: 10px 0 4px;
+  font-size: 12px; color: var(--ink);
+}
+.ref-audio-list { display: flex; flex-direction: column; gap: 5px; margin-top: 10px; max-height: 220px; overflow-y: auto; }
+.ref-audio-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; text-align: left;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--surface-2); color: var(--ink); font-size: 12px; cursor: pointer;
+}
+.ref-audio-item:hover:not(:disabled) { border-color: var(--line-strong); background: var(--sel-bg); }
+.ref-audio-item.on { border-color: var(--accent); background: var(--accent-soft); }
+.ref-audio-item:disabled { opacity: .5; cursor: default; }
+.ref-audio-item :deep(svg) { width: 12px; height: 12px; flex: none; color: var(--accent); }
+.ref-audio-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ref-audio-dur { flex: none; font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums; }
 .look-details { border-top: 1px solid var(--line); padding-top: 7px; }
 .look-details summary { color: var(--muted); font-size: 11px; cursor: pointer; }
 .look-list { display: grid; gap: 5px; }

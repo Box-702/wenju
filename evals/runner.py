@@ -532,10 +532,17 @@ class EvalRunner:
                 return res
             res.breakdowns = d.data
 
-            # ② 美术指导（视觉锚的单一来源）
-            art = run_art_director(self.llm, script, language="zh")
+            # ② 美术指导（视觉锚的单一来源）—把导演分镜光线一起传进去，
+            # 生成后再做一次确定性光源对账（LNG-04 的根因是两层各定一套光源）。
+            from app.crew.lighting import lighting_notes_for_art, reconcile_director_lighting
+
+            art = run_art_director(
+                self.llm, script, language="zh",
+                director_notes=lighting_notes_for_art(res.breakdowns),
+            )
             if art.success and isinstance(art.data, StyleGuide):
                 res.style_guide = art.data
+                reconcile_director_lighting(res.breakdowns, res.style_guide)
 
             # ③ 摄影指导
             dp = run_dp(

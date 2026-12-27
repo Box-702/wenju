@@ -47,6 +47,7 @@ class _CharacterIn(BaseModel):
     id: str | None = None
     name: str = "未命名人物"
     role: str | None = None
+    gender: str | None = None
     goal: str | None = None
     motivation: str | None = None
     description: str | None = None
@@ -334,6 +335,7 @@ def _bible_structure_issue(bible: Bible, language: str) -> str | None:
         "请严格按下面的 JSON 结构输出，且不要输出其它字段：\n"
         '{"title":"…","logline":"…","themes":["…"],'
         '"characters":[{"id":"char_001","name":"人物名","role":"protagonist|supporting|antagonist",'
+        '"gender":"male|female|unknown",'
         '"goal":"…","motivation":"…","description":"年龄、身份、性格、外貌线索"}],'
         '"locations":[{"id":"loc_001","name":"地点名","description":"环境、光线、道具"}]}\n'
         "characters 要列全原著的每一个人，locations 要列全原著的每一个地点，"
@@ -372,6 +374,7 @@ def _stage_bible(llm: LLM, settings: Settings, *, title: str, excerpts: list[str
         "【输出结构（必须严格照此 JSON，不要输出任何其它字段）】\n"
         '{"title":"…","logline":"…","themes":["…"],'
         '"characters":[{"id":"char_001","name":"人物名","role":"protagonist|supporting|antagonist",'
+        '"gender":"male|female|unknown",'
         '"goal":"这个人物想要什么","motivation":"为什么",'
         '"description":"原文给出的全部设定：年龄、身份、性格、外貌线索",'
         '"visual":"视觉形象（年龄/外形/服装）","tags":"一句话核心标签",'
@@ -382,6 +385,10 @@ def _stage_bible(llm: LLM, settings: Settings, *, title: str, excerpts: list[str
         "【命名硬规矩】人物与地点的 name 必须用原著中出现的称呼原文"
         "（中文原著就用中文名，如「林然」「后巷便利店」）；"
         "**严禁把 name 写成拼音或英文 slug**（如 lin_ran）——拼音只允许出现在 id 里。\n"
+        "【性别硬规矩】每个角色必须给出 gender（male / female / unknown）："
+        "原文、称谓（嫂/母/姑娘/道士/师父）、外貌描述有性别线索就按线索填，"
+        "**不要把女性角色留成 unknown 或猜成 male**（下游选角按性别分配音色，"
+        "填错会让女角色配到男声）；确实判断不出才写 unknown。\n"
         "【必须列全的硬规矩】\n"
         "- characters 要覆盖原著出现的**每一个**人物（有名有姓的、只出场一句的都要列），"
         "role 要分清主角/反派/配角；\n"
@@ -487,20 +494,33 @@ _LOCATION_CUES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
 def _best_full_name(
     title: str, text: str, alias_to_id: dict[str, str],
 ) -> str | None:
-    """地点全名命中：名字越长越具体；同长取出现位置更靠后的（主场景更具体）。"""
+    """地点全名命中：名字越长越具体；同长取出现位置更靠后的（主场景更具体）。
+
+    正文优先看**第一分句**（场头通常以「天庭大殿，…」「劳山顶观宇，…」开头）；
+    第一分句没有地点线索时才扫全段——避免后文提到的异地道具/人物
+    （「被砸碎的蟠桃会玉盘」「观音举荐灌江口杨戬」）压过场头地点。
+    """
     hits: list[tuple[int, int, str]] = []
     title = title or ""
     text = text or ""
+    head = re.split(r"[，。；;,\n]", text, maxsplit=1)[0] if text else ""
     for name, lid in alias_to_id.items():
         if len(name) < 2 or name.startswith("loc_"):
             continue
         pos = -1
         if name in title:
             pos = 1000 + title.rfind(name)
-        elif name in text:
-            pos = text.rfind(name)
+        elif name in head:
+            pos = head.rfind(name)
         if pos >= 0:
             hits.append((len(name), pos, lid))
+    if not hits:
+        for name, lid in alias_to_id.items():
+            if len(name) < 2 or name.startswith("loc_"):
+                continue
+            pos = text.rfind(name)
+            if pos >= 0:
+                hits.append((len(name), pos, lid))
     if not hits:
         return None
     hits.sort(reverse=True)
@@ -535,6 +555,34 @@ def _location_scores(
         if score:
             scores[lid] = scores.get(lid, 0) + score
     return scores
+
+
+def infer_scene_location(
+    raw_loc: object,
+    *,
+    scene_title: str = "",
+    action_text: str = "",
+    purpose: str = "",
+    conflict: str = "",
+    alias_to_id: dict[str, str],
+    fallback: str,
+    prev_loc: str | None = None,
+) -> str:
+    """解析场景地点：地点线索只认**画面动作**，不看目的/冲突里的异地名词。
+
+    2026-12-26 实测：scene_002 动作写「天庭大殿，玉帝端坐宝座，案上摆着被砸碎
+    的蟠桃会玉盘」——purpose 里的「蟠桃会」把地点带成蟠桃会（loc_001）；scene_004
+    purpose 写「观音举荐灌江口杨戬」，把场景带成灌江口（loc_004）。
+    目的/冲突常叙述「谁提到哪里」，不是「这场的空间在哪」。动作/画面节拍为空
+    时才退回目的/冲突（保持旧剧本兼容）。
+    """
+    loc_text = action_text or " ".join(x for x in (purpose or "", conflict or "") if x)
+    full = _best_full_name(scene_title or "", loc_text, alias_to_id)
+    cue_scores = _location_scores(scene_title or "", loc_text, alias_to_id)
+    strong = bool(full) or max(cue_scores.values(), default=0) >= 2
+    scene_loc = resolve_location(
+        raw_loc, alias_to_id, fallback, loc_text, scene_title or "")
+    return inherit_previous_location(scene_loc, prev_loc, strong, loc_text)
 
 
 def resolve_location(
@@ -829,7 +877,8 @@ def generate_script(
                 if cid in used_chars:
                     cid = f"{cid}_{i + 1}"[: 40]
                 used_chars.add(cid)
-                chars.append(Character(id=cid, name=c.name, role=c.role, goal=c.goal,
+                chars.append(Character(id=cid, name=c.name, role=c.role,
+                                       gender=c.gender or "unknown", goal=c.goal,
                                        motivation=c.motivation,
                                        # 人物设定（年龄/身份/性格）必须带到下游：
                                        # 美术阶段只读人物描述来写角色造型，
@@ -966,20 +1015,25 @@ def generate_script(
                 # 会把观宇的戏带成王生家（2026-11-26 v3 实测）。
                 # 地点推断只看动作/画面节拍；card（「三天前从劳山归来」）和
                 # 闪回/音效/字幕是时间跳转或声音，不是当前空间（v5 实测）。
-                scene_text = " ".join([
-                    s.purpose or "", s.conflict or "",
-                    " ".join(str(x) for x in (s.action or [])),
-                    " ".join((b.text or "") for b in (s.beats or [])
-                             if str(getattr(b, "type", "action") or "action").strip().lower()
-                             in ("action", "cue")),
-                ])
-                full_name = _best_full_name(s_title or "", scene_text, loc_alias_to_id)
-                cue_scores = _location_scores(s_title or "", scene_text, loc_alias_to_id)
-                strong = bool(full_name) or max(cue_scores.values(), default=0) >= 2
-                scene_loc = resolve_location(
-                    s_loc, loc_alias_to_id, loc_id, scene_text, s_title or "")
-                scene_loc = inherit_previous_location(
-                    scene_loc, prev_scene_loc, strong, scene_text)
+                # 地点推断只看动作/画面节拍（不看对白，也不看目的/冲突里的异地名词）；
+                # purpose/conflict 仍供时间/内外景推断与完整 scene_text 使用。
+                action_text = " ".join(
+                    [str(x) for x in (s.action or [])]
+                    + [(b.text or "") for b in (s.beats or [])
+                       if str(getattr(b, "type", "action") or "action").strip().lower()
+                       in ("action", "cue")]
+                )
+                scene_text = " ".join([s.purpose or "", s.conflict or "", action_text])
+                scene_loc = infer_scene_location(
+                    s_loc,
+                    scene_title=s_title or "",
+                    action_text=action_text,
+                    purpose=s.purpose or "",
+                    conflict=s.conflict or "",
+                    alias_to_id=loc_alias_to_id,
+                    fallback=loc_id,
+                    prev_loc=prev_scene_loc,
+                )
                 prev_scene_loc = scene_loc
                 loc_name = next((l.name for l in locs if l.id == scene_loc), "")
                 raw_ie = str(s.interior_exterior or "").strip()

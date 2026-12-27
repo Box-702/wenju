@@ -52,10 +52,13 @@ def build(ctx: ToolContext) -> list:
         )
         if not rows:
             return "还没有任何记忆。用户明确说「记住…」时可以用 remember 保存。"
+        visible = [m for m in rows if m.content.strip()]
         lines = [
             f"- [{m.id}]（{MEMORY_KIND_LABELS.get(m.kind, m.kind)}）{m.content.strip()}"
-            for m in rows[:20] if m.content.strip()
+            for m in visible[:20]
         ]
+        if len(visible) > 20:
+            lines.append(f"……共 {len(visible)} 条，这里只列前 20 条；其余请用 search_memory 按关键词查找。")
         return "当前生效的记忆：\n" + "\n".join(lines)
 
     @tool

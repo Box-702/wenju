@@ -99,9 +99,10 @@ def test_confirm_choice_happy_path(store, llm):
 
     assert store.get_pending_choice(card["choice_id"]).status == "confirmed"
 
-    # 选择落项目记忆：跨会话不丢
+    # 选择落项目记忆：跨会话不丢，并带来源引用
     mems = store.list_memories(project_id=pid, kinds=["decision"])
     assert any("替身悬疑线" in m.content for m in mems)
+    assert any(m.source_ref == {"choice_id": card["choice_id"]} for m in mems)
 
 
 def test_confirm_choice_fail_closed(store, llm):
@@ -136,6 +137,21 @@ def test_confirm_choice_idempotent_and_missing(store, llm):
         "intent": "confirm_options", "choice_id": "chc_nope", "choices": [],
     })
     assert "不存在" in res["reply"]
+
+
+def test_pending_choice_scope_and_resolution(store, llm):
+    """确认卡待拍板按「作品 + 会话」判定：只挡本会话，拍板后即放行。"""
+    tools, collector, pid, _r = _create_project_and_card(store, llm)
+    card = collector["payloads"][-1]
+    # 发卡时会话 id 是空串（工具拿到的 collector），先按同一口径查询
+    assert store.has_pending_choice(pid, "") is True
+    assert store.has_pending_choice(pid, "conv_other") is False
+    _handle_choice_confirm(store, conversation_id="", meta={
+        "intent": "confirm_options", "choice_id": card["choice_id"],
+        "choices": [{"question": "改编重点放在哪条线？", "option_ids": ["q1o1"]},
+                    {"question": "先出哪几集？", "option_ids": ["q2o1"]}],
+    })
+    assert store.has_pending_choice(pid, "") is False
 
 
 def test_load_history_resyncs_card_status(store, llm):

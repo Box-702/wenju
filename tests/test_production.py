@@ -75,7 +75,7 @@ def patched_llm(monkeypatch):
             "风格指南",
         )
 
-    def fake_refs(script, guide, on_progress=None, entities=None):
+    def fake_refs(script, guide, on_progress=None, entities=None, **_kw):
         calls["refs"] += 1
         refs = {"char_a": "http://img/char_a", "loc_room": "http://img/loc_room"}
         return {k: v for k, v in refs.items() if entities is None or k in entities}

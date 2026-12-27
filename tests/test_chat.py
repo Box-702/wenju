@@ -32,7 +32,7 @@ def test_side_effect_tool_capabilities_are_skill_gated(store, llm):
         "blockout_build": "blockout",
         "switch_project": "project-switch",
     }
-    assert len(tools) == 53
+    assert len(tools) == 54
     for name, skill in required.items():
         assert (tools[name].metadata or {}).get("required_skill") == skill
     assert (tools["generate_script"].metadata or {}).get("conditional_skill") == "novel-serial"
@@ -288,6 +288,8 @@ def test_approval_confirm_via_meta(store, llm, settings, sample_text):
     assert store.get_pending_approval(approval_id).status == "confirmed"
     v = sorted(store.list_video_versions(pid), key=lambda x: x.created_at)[-1]
     assert next(s for s in v.shots if s["id"] == "shot_a")["prompt_status"] == "approved"
+    # 例行批准是 DB 可推导的操作状态，不再自动写长期记忆（D-118 降噪）
+    assert store.list_memories(project_id=pid) == []
 
 
 def test_approval_confirm_via_text(store, llm, settings, sample_text):
@@ -410,16 +412,47 @@ def test_learn_from_decision(store):
     from app.memory import learn_from_decision
 
     learn_from_decision(store, project_id="p1", conversation_id="c1",
-                        action="accept", instruction="改口语化", patch_count=3)
+                        action="accept", instruction="改口语化", patch_count=3,
+                        source_ref={"agent_run_id": "run_1", "action": "accept"})
     learn_from_decision(store, project_id="p1", conversation_id="c1",
-                        action="regenerate", instruction="改节奏", feedback="太拖了")
+                        action="regenerate", instruction="改节奏", feedback="太拖了",
+                        source_ref={"agent_run_id": "run_2", "action": "regenerate"})
     rows = store.list_memories(project_id="p1", conversation_id="c1")
     kinds = {m.kind: m.content for m in rows}
+    by_kind = {m.kind: m for m in rows}
     assert "改口语化" in kinds["decision"] and "3 处" in kinds["decision"]
     assert "太拖了" in kinds["feedback"]
+    assert by_kind["decision"].source_ref == {"agent_run_id": "run_1", "action": "accept"}
+    assert by_kind["feedback"].source_ref == {"agent_run_id": "run_2", "action": "regenerate"}
     # 无反馈的拒绝不产生记忆
     learn_from_decision(store, project_id="p1", conversation_id="c1", action="reject", instruction="x")
     assert len(store.list_memories(project_id="p1", conversation_id="c1")) == 2
+
+
+def test_auto_memory_dedupes_and_keeps_provenance(store):
+    a = store.add_memory(
+        kind="decision", scope="project", project_id="p1", content="同一决定",
+        source="auto", source_ref={"choice_id": "chc_1"},
+    )
+    b = store.add_memory(
+        kind="decision", scope="project", project_id="p1", content="同一决定",
+        source="auto", source_ref={"choice_id": "chc_2"},
+    )
+    assert b.id == a.id
+    assert len(store.list_memories(project_id="p1")) == 1
+    assert a.source_ref == {"choice_id": "chc_1"}
+    assert a.updated_at is not None
+    # 用户停用过的同内容自动记忆不复活（尊重用户关掉的决定）
+    store.set_memory_active(a.id, False)
+    c = store.add_memory(
+        kind="decision", scope="project", project_id="p1", content="同一决定",
+        source="auto", source_ref={"choice_id": "chc_3"},
+    )
+    assert c.id == a.id and c.active is False
+    # 用户手写记忆不做自动去重
+    u1 = store.add_memory(kind="preference", scope="global", content="重复偏好")
+    u2 = store.add_memory(kind="preference", scope="global", content="重复偏好")
+    assert u1.id != u2.id
 
 
 def test_format_memory_note(store):
@@ -562,6 +595,35 @@ def test_remember_and_recall_tools(store, llm, sample_text):
     assert "需要先有项目" in tools2["remember"].invoke({"content": "x", "kind": "decision"})
 
 
+def test_recall_reports_total_beyond_20_and_hints_search(store, llm):
+    tools, _collector = _make_tools(store, llm)
+    for i in range(22):
+        store.add_memory(kind="preference", scope="global", content=f"偏好{i}")
+    out = tools["recall"].invoke({})
+    assert "共 22 条" in out and "search_memory" in out
+
+
+def test_prepare_turn_logs_context_breakdown_without_content(
+    store, llm, settings, sample_text, caplog,
+):
+    import logging
+
+    from app.chat.conductor import _prepare_turn
+
+    tools, collector = _make_tools(store, llm)
+    tools["create_project"].invoke({
+        "title": "雨夜", "adaptation_type": "short_drama", "raw_text": sample_text,
+    })
+    pid = collector["project_id"]
+    conv = store.ensure_default_conversation(pid)
+    store.add_memory(kind="decision", scope="project", project_id=pid, content="风格锁定：雨夜霓虹")
+    with caplog.at_level(logging.INFO):
+        _prepare_turn(store, llm, None, conv.id, pid, "继续", None)
+    records = [r.getMessage() for r in caplog.records if "本轮上下文" in r.getMessage()]
+    assert records, "每轮应记录内部上下文构成"
+    assert "记忆目录=" in records[-1] and "雨夜霓虹" not in records[-1]
+
+
 def test_prepare_turn_injects_memory_and_summary(store, llm, settings, sample_text):
     """一轮对话的上下文要包含记忆小节与项目注记（无 key 环境走 resume 路径验证不到 LLM，直接查 _prepare_turn）。
 
@@ -585,6 +647,33 @@ def test_prepare_turn_injects_memory_and_summary(store, llm, settings, sample_te
     assert [m["role"] for m in messages][0] == "system"
     assert messages[-1]["role"] == "user" and messages[-1]["content"] == "继续"
     assert loop is not None
+
+
+def test_prepare_turn_restores_loaded_skills_across_turns(store, llm, settings, sample_text):
+    """上一轮加载过的技能跨轮恢复：工具重新解锁 + 细则重新进系统提示，不要求重 load_skill。"""
+    from app.chat.conductor import _prepare_turn
+
+    tools, collector = _make_tools(store, llm)
+    tools["create_project"].invoke({"title": "雨夜", "adaptation_type": "short_drama", "raw_text": sample_text})
+    pid = collector["project_id"]
+    conv = store.ensure_default_conversation(pid)
+    store.save_chat_message(
+        thread_id=conv.id, role="assistant", content="好的", payload=[],
+        events=[
+            {"type": "tool_call", "name": "load_skill", "args": '{"name": "production-delivery"}'},
+            {"type": "tool_result", "name": "load_skill", "summary": "出片前有三个前置", "failed": False},
+            {"type": "tool_call", "name": "load_skill", "args": '{"name": "no-such-skill"}'},
+            {"type": "tool_result", "name": "load_skill", "summary": "没有这个技能", "failed": True},
+        ],
+    )
+
+    collector2, loop, messages = _prepare_turn(store, llm, None, conv.id, pid, "继续", None)
+    assert "production-delivery" in collector2["loaded_skills"]
+    assert "no-such-skill" not in collector2["loaded_skills"]
+    assert "已加载技能：production-delivery" in messages[0]["content"]
+    available = {t.name for t in loop._available_tools()}
+    assert "edit_shot_prompt" in available
+    assert "submit_videos" in available
 
 
 # ---------- 长篇小说：诚实化 / 建图 / 选段生成 / 选弧 ----------

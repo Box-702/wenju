@@ -233,6 +233,78 @@ def test_audit_video_prompt_allows_handheld_in_static_shot():
     assert audit_video_prompt({"video_prompt": prompt}) == []
 
 
+def test_held_prop_not_mistaken_for_handheld_camera():
+    """「手持净瓶」「手持长戟」是道具持有，不是手持机位（2026-12-26 实测误报）。"""
+    prompt = (
+        "镜头沿通道缓慢向前推进约两米，末段减速停稳。"
+        "观音手持净瓶缓步进殿，玉帝手持长戟立在殿侧。"
+    )
+    issues = audit_video_prompt({"video_prompt": prompt})
+    assert not any("手持" in i for i in issues), issues
+
+
+def test_audit_flags_static_camera_with_vertical_tilt():
+    """固定机位 + 向上摇 = 矛盾（003_013 实测漏报：只认「上摇」不认「向上摇」）。"""
+    prompt = (
+        "机位略低于悟空面部，仰角约10度，固定机位，"
+        "镜头由画面下部的金箍棒缓慢向上摇至悟空面孔。"
+    )
+    issues = audit_video_prompt({"video_prompt": prompt})
+    assert any("固定机位与运镜冲突" in i for i in issues), issues
+
+
+def test_distance_pull_away_is_not_camera_move():
+    """「距镜头由四米拉远至十米」是人物走远，不是镜头后拉（003_015 实测误报）。"""
+    assert find_camera_moves("天兵向画面下方溃退，距镜头由四米拉远至十米") == []
+
+
+def test_group_prompt_camera_rules_are_per_shot_segment():
+    """组提示词的固定机位/推进/底噪属于不同 Shot 段，不能跨段误报冲突或重复。"""
+    group = (
+        "@天庭(loc_002)：白玉高台殿宇，蟠龙金柱。"
+        "人物：@玉帝(char_002)：中年男神，长脸细目。"
+        "[Shot 1] 0-4s，机位固定不动，玉帝端坐宝座。底噪是殿内低频与殿外风声；"
+        "1.0秒 玉帝手指按在案面。[Shot 2] At 00:04.000, cuts to "
+        "机位从玉帝正前方缓慢向后拉远，剪影留在殿门框内。底噪是殿内低频与殿外风声；"
+        "2.0秒 殿外旗幡拍打。主色调 #1b2a4a、#c9a227"
+    )
+    issues = audit_video_prompt(
+        {"video_prompt": group},
+        location_names=["天庭", "蟠桃会", "花果山", "灌江口"],
+    )
+    joined = " ".join(issues)
+    assert "固定机位与运镜冲突" not in joined
+    assert "疑似一镜多运镜" not in joined
+    assert "同一句写了两遍" not in joined
+
+
+def test_prompt_structure_issues_catches_stripped_anchors_and_sound():
+    from app.crew.dramaturgy import prompt_structure_issues
+
+    old = (
+        "@天庭(loc_002)：白玉高台殿宇，蟠龙金柱。"
+        "人物：@玉帝(char_002)：中年男神，长脸细目。"
+        "天庭大殿内，玉帝端坐宝座。底噪是殿内低频；0.9秒 玉帝开口：「传旨！」。"
+    )
+    bare = "天庭大殿，玉帝开口：「传旨！」"
+    issues = prompt_structure_issues(bare, old, dialogue_line="传旨！")
+    joined = "；".join(issues)
+    assert "缺少环境锚" in joined
+    assert "缺少人物锚" in joined
+    assert "缺少声音层" in joined
+
+
+def test_prompt_structure_issues_requires_official_dialogue_format():
+    from app.crew.dramaturgy import prompt_structure_issues
+
+    old = "天庭大殿内。玉帝说话：「传旨！」"
+    # 有台词文本但没有官方带引号句式 → 报
+    issues = prompt_structure_issues("天庭大殿内。台词（玉帝）：传旨！", old, dialogue_line="传旨！")
+    assert any("官方句式" in i for i in issues)
+    # 官方句式存在 → 不报
+    assert prompt_structure_issues(old, old, dialogue_line="传旨！") == []
+
+
 def test_find_negations_grammar_layer_catches_synonyms():
     """词表之外的否定改写也要抓：没碰 / 未拿 / 别看。"""
     assert "没碰" in find_negations("他没碰那只碗")
@@ -256,6 +328,25 @@ def test_extract_screen_sides_ignores_location_words():
     sides = extract_screen_sides("老周穿蓝色工装外套，站在画面右侧墙边。")
     assert "墙边" not in sides
     assert "老周" not in sides
+
+
+def test_extract_screen_sides_ignores_non_person_tokens():
+    """「画面右侧焦外」「画面左侧案后」里的焦外/案后不是角色（2026-12-26 实测误报）。"""
+    sides = extract_screen_sides(
+        "殿门方向在画面右侧焦外，案几与净瓶在画面下部；画面左侧案后，玉帝的手停在案面上。"
+    )
+    assert "焦外" not in sides and "案后" not in sides
+
+
+def test_extract_screen_sides_with_known_character_names_only():
+    """传入剧本真实角色名时只认真实角色，解析器不再猜。"""
+    text = "观音1号位于画面右侧焦外；玉帝2号位于画面左侧案后。"
+    sides = extract_screen_sides(text, character_names=["观音", "玉帝"])
+    assert sides.get("观音") == {"右"}
+    assert sides.get("玉帝") == {"左"}
+    assert "焦外" not in sides
+    assert "案后" not in sides
+    assert extract_screen_sides(text) == sides
 
 
 def test_audit_screen_sides_flags_axis_flip_within_scene():

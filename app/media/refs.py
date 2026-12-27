@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import base64
 import logging
 from typing import Any
 
@@ -23,6 +24,48 @@ from .assets import build_index, rekey
 from ..llm import ImageClient, VisionClient
 
 log = logging.getLogger(__name__)
+
+
+def _persist_generated_image(store: Any, project_id: str, url: str, kind: str) -> str:
+    """把生成结果下载入库，返回本地回放地址；失败退回原 URL。
+
+    厂商返回的图片 URL 带临时 auth_key（MiniMax 实测约 24 小时过期），
+    直接存 URL 会在第二天全部裂图（2026-12-25 实测《大闹天宫》14 张全失效）。
+    入库后走 /api/assets/file/{id}，永久可回放，也能被视频提交内联。
+    """
+    if not store or not project_id or not url:
+        return url
+    try:
+        mime = "image/jpeg"
+        if url.startswith("data:"):
+            header, _, b64 = url.partition(",")
+            mime = header[5:].split(";")[0] or mime
+            content = base64.b64decode(b64)
+        elif url.startswith(("http://", "https://")):
+            import httpx
+
+            with httpx.Client(trust_env=False, timeout=60.0) as client:
+                resp = client.get(url)
+                resp.raise_for_status()
+                content = resp.content
+                mime = (resp.headers.get("content-type") or mime).split(";")[0].strip()
+        else:
+            return url
+        if not content:
+            return url
+        ext = {"image/png": ".png", "image/webp": ".webp", "image/gif": ".gif"}.get(mime, ".jpg")
+        from ..store import gen_id
+
+        asset_id = gen_id("asset")
+        name = f"{kind or '生成图'}{ext}"
+        store.add_asset(
+            project_id, kind="image", name=name, source="generation",
+            url=f"/api/assets/file/{asset_id}", id=asset_id, content=content,
+        )
+        return f"/api/assets/file/{asset_id}"
+    except Exception as e:  # noqa: BLE001
+        log.warning("生成图入库失败（保留原 URL，可能过期）：%s %s", kind, str(e)[:120])
+        return url
 
 # provider 侧参考图上限（MiniMax 参考图 ≤9）
 MAX_REFERENCE_IMAGES = 9
@@ -118,6 +161,8 @@ def build_reference_assets(
     regenerate: bool = False,
     look_ids: list[str] | None = None,
     location_state_ids: list[str] | None = None,
+    store: Any = None,
+    project_id: str = "",
 ) -> dict[str, str]:
     """为角色与场景生成定妆图并质检，返回 {实体id: 图片URL}。
 
@@ -146,6 +191,9 @@ def build_reference_assets(
         log.info(msg)
         if on_progress:
             on_progress(msg)
+
+    def _persist(url: str, kind: str) -> str:
+        return _persist_generated_image(store, project_id, url, kind)
 
     # 注册表以**实体 id** 为键：角色的名字会被用户改，改一次图就找不到了。
     # 老数据里存的是名字键，rekey 会就地换成 id（解析不出来的原样保留）。
@@ -226,6 +274,7 @@ def build_reference_assets(
                     max_retry=max_retry, emit=_emit,
                     negative_prompt=f"{_style_negative(visual_style)}，{_NEG_COMPOSITION}",
                     identity_reference=other_image,
+                    persist=_persist,
                 )
             continue
         if look_ids is not None or any(
@@ -246,6 +295,7 @@ def build_reference_assets(
                 _QA_CHARACTER.format(expect=appearance or name, style=_style_label(visual_style)),
                 kind=f"角色·{name}", vision=vision, max_retry=max_retry, emit=_emit,
                 negative_prompt=f"{_style_negative(visual_style)}，{_NEG_COMPOSITION}",
+                persist=_persist,
             )
 
     # 场景：优先用风格指南的环境描述；缺失则退化为地点名
@@ -272,6 +322,7 @@ def build_reference_assets(
             kind=f"场景·{name}·{state.get('name') or sid}", vision=vision,
             max_retry=max_retry, emit=_emit,
             negative_prompt=f"{_style_negative(visual_style)}，{_NEG_EMPTY_PLATE}",
+            persist=_persist,
         )
     if location_state_ids is not None:
         loc_ids = []
@@ -286,6 +337,7 @@ def build_reference_assets(
             provider, prompt, _QA_ENVIRONMENT.format(expect=desc or name),
             kind=f"场景·{name}", vision=vision, max_retry=max_retry, emit=_emit,
             negative_prompt=f"{_style_negative(visual_style)}，{_NEG_EMPTY_PLATE}",
+            persist=_persist,
         )
 
     return refs
@@ -336,20 +388,25 @@ def _generate_with_qa(
     negative_prompt: str = "",
     identity_reference: str = "",
     size: str = "",
+    persist: Any = None,
 ) -> str:
     """生成 → 质检 → 不合格重试；返回最终采用的图片 URL。
 
     negative_prompt 走厂商的结构化字段（画风反向词）：提示词正文里写
     「不要真人照片」反而会被模型听成「要真人照片」（否定句反噬），
     所以正向描述进 prompt、排除项进 negative_prompt。
+    persist：拿到最终 URL 后入库转本地地址的回调（防厂商临时 URL 过期）。
     """
+    def _done(u: str) -> str:
+        return persist(u, kind) if persist else u
+
     url = ""
     for attempt in range(max_retry + 1):
         options = {"size": size} if size else {}
         url = provider.generate(prompt, negative_prompt=negative_prompt, **options)
         if not vision.available:
             emit(f"[{kind}] 已生成（未配置视觉模型，跳过质检）")
-            return url
+            return _done(url)
         try:
             if identity_reference:
                 text = vision.ask(
@@ -362,13 +419,13 @@ def _generate_with_qa(
             ok, reason = _verdict(text)
         except Exception as e:  # noqa: BLE001
             emit(f"[{kind}] 质检调用失败，保留该图：{e}")
-            return url
+            return _done(url)
         if ok:
             emit(f"[{kind}] 质检通过（第 {attempt + 1} 次）")
-            return url
+            return _done(url)
         emit(f"[{kind}] 质检不合格，重生成（第 {attempt + 1} 次）：{reason}")
     emit(f"[{kind}] 重试 {max_retry} 次仍不合格，保留最后一张")
-    return url
+    return _done(url)
 
 
 # ---------- 回填到镜头 ----------

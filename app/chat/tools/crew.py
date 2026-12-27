@@ -146,6 +146,8 @@ def build(ctx: ToolContext) -> list:
         def _run(task):
             from ...crew.art_director import run_art_director
             from ...crew.dp import language_for
+            from ...crew.lighting import lighting_notes_for_art, reconcile_director_lighting
+            from ...domain import SceneBreakdown
 
             def _progress(msg: str) -> None:
                 if runner:
@@ -160,8 +162,13 @@ def build(ctx: ToolContext) -> list:
             except Exception:  # noqa: BLE001
                 pass
             style_now = store.get_video_style(p.id) or {}
+            bd_raw = store.get_version_breakdown(version.id) or []
+            bds = [SceneBreakdown.model_validate(b) for b in bd_raw if isinstance(b, dict)]
+            notes = (director_notes or "").strip()
+            auto_notes = lighting_notes_for_art(bds)
+            combined_notes = "；".join(x for x in (notes, auto_notes) if x)
             result = run_art_director(
-                llm, script, director_notes=director_notes, language=lang,
+                llm, script, director_notes=combined_notes, language=lang,
                 visual_style=style_now.get("visual_style"),
                 on_progress=_progress,
             )
@@ -177,6 +184,12 @@ def build(ctx: ToolContext) -> list:
                 patch.pop("character_looks", None)
                 patch.pop("character_identity_anchors", None)
                 store.merge_video_style(p.id, patch)
+                if bds:
+                    fixed = reconcile_director_lighting(bds, result.data)
+                    if fixed:
+                        store.set_version_breakdown(version.id, [bd.model_dump() for bd in bds])
+                        if runner:
+                            runner.update_step(task.id, f"光源对账：{fixed} 个镜头已跟风格指南统一", "running")
                 task.artifacts = {
                     "kind": "style_guide",
                     "project_id": p.id,
@@ -246,15 +259,27 @@ def build(ctx: ToolContext) -> list:
             pass
 
         def _run(task):
-            from ...crew.dp import run_dp
+            from ...crew.dp import language_for, run_dp
             from ...domain import SceneBreakdown, StyleGuide
 
             bds = [SceneBreakdown.model_validate(b) for b in breakdowns_data]
             sg = StyleGuide.model_validate(style_data) if style_data else None
+            voice_blocks = {}
+            try:
+                from ...media.audio_design import build_voice_blocks
+                from ...media.casting import cast_and_persist
+
+                dp_language = language_for(target_provider, script.language)
+                cast = cast_and_persist(store, p.id, script)
+                voice_blocks = build_voice_blocks(
+                    script, style_data or {}, cast=cast, language=dp_language,
+                )
+            except Exception:
+                voice_blocks = {}
             result = run_dp(
                 llm, script, breakdowns=bds, style_guide=sg,
                 target_provider=target_provider, provider_label=provider_label,
-                max_duration=max_duration,
+                max_duration=max_duration, voice_blocks=voice_blocks,
             )
             if result.success:
                 # 摄影指导只提交草稿，人工批准前不得进入视频任务队列。
@@ -354,6 +379,7 @@ def build(ctx: ToolContext) -> list:
                 notes=_parse_notes(notes),
                 entities=only or None,
                 location_state_ids=[state_id] if state_id else None,
+                store=store, project_id=p.id,
             )
             if not refs and only:
                 _progress("名单里的名字都对不上现有角色/场景，没有生成任何图")

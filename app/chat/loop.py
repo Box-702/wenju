@@ -35,8 +35,34 @@ from ..llm import LLM
 
 log = logging.getLogger(__name__)
 
-#: 全量工具目录数；每次模型调用只绑定基础工具与本轮已加载技能的能力。
-MAX_TOOL_STEPS = 8
+#: 一轮对话的工具预算（2026-12-26 复盘实测：8 步对真实修复流太小——
+#: 「修复台词」需要 读分镜→读场景→加载技能→改多镜→查分叉→修复→收尾，
+#: 12–14 步是常态，8 步会在活干到一半时硬截断，逼用户反复说「继续」）。
+#: 软预算到点注入一次内部提醒让模型收尾；硬上限到了不再硬吐罐头话，
+#: 而是做一次不绑工具的收尾总结；真正防死循环改由无进展熔断负责。
+MAX_TOOL_STEPS = 32
+SOFT_TOOL_STEPS = 16
+
+#: 无进展熔断：连续 N 步调用完全相同的工具+参数，或连续 N 步全部失败 → 提前收尾。
+_NO_PROGRESS_LIMIT = 3
+_FAILURE_LIMIT = 3
+
+#: 提示词里「工具执行失败」类结果的统一前缀（与 _invoke_tool 的口径一致）。
+_TOOL_FAILURE_PREFIXES = ("工具执行失败：", "未知工具：", "尚未加载技能")
+
+#: 收尾调用用的系统提示（作为本轮临时 user 消息追加，不落历史）。
+_SOFT_BUDGET_NOTICE = (
+    "[系统提示] 本轮已执行 {steps} 步工具调用，接近本轮预算上限。"
+    "请优先完成关键步骤、删掉可省略的检查；如果确实无法在本轮完成，"
+    "先用几句话说明已完成什么、还差什么、下一步怎么做。"
+)
+_WRAP_UP_PROMPT = (
+    "[系统提示] 本轮停止原因：{reason}。请不要调用任何工具，"
+    "直接用简短的话向用户说明：已完成什么、还差什么、下一步建议；"
+    "除非确实缺少用户才能提供的信息，不要让用户只说「继续」。"
+)
+_FALLBACK_STOP_TEXT = "这轮工具调用有点多，先停在这里。请看看上面的执行结果；需要继续时告诉我下一步。"
+_FALLBACK_TIME_TEXT = "这一轮跑的时间有点长，先停在这里。请看看上面的执行结果；需要继续时告诉我下一步。"
 
 #: 消息里的文本截断长度（事件上报用）
 _EVENT_TEXT_LIMIT = 160
@@ -58,9 +84,15 @@ _TOOL_RESULT_LIMIT = 6000
 #: 是轮内上下文最猛的一个爆炸源（见 loop.py 审计注释）。
 _ARG_TEXT_LIMIT = 200
 
-#: 单轮对话的 wall-clock 预算（秒）：8 步工具 × 每步一次模型调用 + 可能的
+#: 单轮对话的 wall-clock 预算（秒）：32 步工具 × 每步一次模型调用 + 可能的
 #: 编造拦截重跑，没有整轮预算的话一个请求可以挂很久（模型 SDK 默认超时很长）。
-_TURN_WALL_CLOCK = 300.0
+_TURN_WALL_CLOCK = 600.0
+
+#: 本轮自己的工具结果超过字符预算时折叠旧结果（保留开头摘要），
+#: 避免只因为步数变多就把 120k 预算顶爆而中途整轮中止。
+_FOLD_TRIGGER_RATIO = 0.8
+_FOLD_TARGET_RATIO = 0.5
+_FOLDED_RESULT_LIMIT = 400
 
 
 # ---------------------------------------------------------------------
@@ -185,6 +217,7 @@ class AgentLoop:
         tools: list[Any],
         *,
         max_steps: int = MAX_TOOL_STEPS,
+        soft_steps: int | None = None,
         has_images: bool = False,
         current_project_id: str | None = None,
         interrupted: Any = None,
@@ -192,6 +225,10 @@ class AgentLoop:
         self.llm = llm
         self.tools = list(tools)
         self.max_steps = max_steps
+        self.soft_steps = (
+            soft_steps if soft_steps is not None
+            else max(1, min(SOFT_TOOL_STEPS, max_steps - 1))
+        )
         self.has_images = has_images
         # 本轮对话所属的作品：模型漏传/传空 project_id 时用它兜底。
         self.current_project_id = current_project_id or ""
@@ -251,23 +288,20 @@ class AgentLoop:
         # 基线边界：进来时已有 system/摘要/历史/本轮输入；预算兜底只动这个边界之前。
         keep_from = len(messages)
         history_notice_sent = False
+        soft_notice_sent = False
+        last_step_sig: tuple[Any, ...] | None = None
+        repeat_streak = 0
+        fail_streak = 0
 
-        for _step in range(self.max_steps + 1):
+        for _step in range(self.max_steps):
             if self.interrupted():
                 yield LoopEvent("_interrupted", {})
                 return
-            # 最后一轮不再执行工具：把预算收在回答上，而不是又开一轮工具。
-            if _step >= self.max_steps:
-                text = "这轮工具调用有点多，先停在这里。你可以继续说一句，我接着处理。"
-                yield LoopEvent("_truncated", {})
-                yield LoopEvent("_complete", {"text": text})
-                yield LoopEvent("token", {"delta": text})
-                return
             if time.monotonic() > deadline:
-                text = "这一轮跑的时间有点长，先停在这里。你可以继续说一句，我接着处理。"
-                yield LoopEvent("_truncated", {})
-                yield LoopEvent("_complete", {"text": text})
-                yield LoopEvent("token", {"delta": text})
+                yield from self._wrap_up(
+                    messages, model, stream=stream, reason="本轮运行时间已达上限",
+                    steps=_step, fallback=_FALLBACK_TIME_TEXT,
+                )
                 return
 
             before_fit = keep_from
@@ -278,12 +312,20 @@ class AgentLoop:
                 keep_from += 1
                 history_notice_sent = True
                 yield LoopEvent("token", {"delta": notice + "\n\n"})
+            # 本轮自己的工具结果（不是历史）过大时折叠最旧的一批：32 步每步
+            # 最多回灌 6000 字，不折叠会顶到 120k 预算导致整轮被中止。
+            if _fold_turn_tool_results(messages, keep_from):
+                pass
             if sum(_msg_chars(message) for message in messages) > _TURN_CHAR_BUDGET:
                 text = "这次对话内容太长，暂时无法继续。请开启新对话，或把内容分段发送。"
                 yield LoopEvent("_truncated", {})
                 yield LoopEvent("_complete", {"text": text})
                 yield LoopEvent("token", {"delta": text})
                 return
+            # 软预算提醒：到点只注入一次内部提示，不打断、也不需要用户说「继续」。
+            if self.soft_steps and _step == self.soft_steps and not soft_notice_sent:
+                messages.append(user_message(_SOFT_BUDGET_NOTICE.format(steps=_step)))
+                soft_notice_sent = True
             available = self._available_tools()
             bound = model.bind_tools(available) if available else model
             exposed_schema_count = len(available)
@@ -322,6 +364,17 @@ class AgentLoop:
                 yield LoopEvent("_complete", {"text": text})
                 return
 
+            step_sig = tuple(
+                (
+                    str(call.get("name") or ""),
+                    json.dumps(
+                        call.get("args") if isinstance(call.get("args"), dict) else {},
+                        sort_keys=True, ensure_ascii=False, default=str,
+                    ),
+                )
+                for call in calls
+            )
+            step_failures = 0
             for call in calls:
                 if self.interrupted():
                     yield LoopEvent("_interrupted", {})
@@ -339,6 +392,8 @@ class AgentLoop:
                 started = time.monotonic()
                 result = self._invoke_tool(name, args)
                 duration_ms = round((time.monotonic() - started) * 1000)
+                if result.startswith(_TOOL_FAILURE_PREFIXES):
+                    step_failures += 1
                 messages.append({
                     "role": "tool",
                     "tool_call_id": call_id,
@@ -350,9 +405,62 @@ class AgentLoop:
                     "summary": short(result, _EVENT_TEXT_LIMIT),
                     "run_id": run_id,
                     "duration_ms": duration_ms,
-                    "failed": result.startswith(("工具执行失败：", "未知工具：", "尚未加载技能")),
+                    "failed": result.startswith(_TOOL_FAILURE_PREFIXES),
                     "timed_out": "TimeoutError" in result or "超时" in result,
                 })
+
+            # 无进展熔断：模型打转时提前收尾，避免把 32 步预算烧光。
+            if step_sig == last_step_sig:
+                repeat_streak += 1
+            else:
+                repeat_streak = 1
+                last_step_sig = step_sig
+            fail_streak = fail_streak + 1 if calls and step_failures == len(calls) else 0
+            if repeat_streak >= _NO_PROGRESS_LIMIT:
+                yield from self._wrap_up(
+                    messages, model, stream=stream,
+                    reason=f"连续 {repeat_streak} 步重复相同的工具调用",
+                    steps=_step + 1,
+                )
+                return
+            if fail_streak >= _FAILURE_LIMIT:
+                yield from self._wrap_up(
+                    messages, model, stream=stream,
+                    reason=f"连续 {fail_streak} 步工具调用全部失败",
+                    steps=_step + 1,
+                )
+                return
+
+        # 跑满硬上限：不再吐罐头话，让模型用最后一轮（不绑工具）交代进度。
+        yield from self._wrap_up(
+            messages, model, stream=stream,
+            reason=f"已执行完本轮允许的 {self.max_steps} 步工具轮数",
+            steps=self.max_steps,
+        )
+        return
+
+    def _wrap_up(self, messages: list[dict[str, Any]], model: Any, *,
+                 stream: bool, reason: str, steps: int,
+                 fallback: str | None = None):
+        """预算/熔断触发的收尾：不绑工具调一次模型，让它用人话交代进度。
+
+        旧实现到上限直接 yield 固定文案，用户看不到「做到哪了、还差什么」，
+        只能被迫说「继续」。这里给模型一次只读收尾机会；模型不配合时
+        才退回固定文案（保证任何 provider 怪癖都不会让这一轮彻底空掉）。
+        """
+        messages.append(user_message(_WRAP_UP_PROMPT.format(reason=reason)))
+        text = ""
+        try:
+            resp = yield from self._call(model, messages, stream=stream)
+            text = _msg_text(getattr(resp, "content", None)).strip()
+        except Exception as exc:  # noqa: BLE001
+            log.warning("工具轮次收尾总结失败（退回固定文案）：%s", exc)
+        if not text:
+            text = fallback or _FALLBACK_STOP_TEXT
+            yield LoopEvent("token", {"delta": text})
+        yield LoopEvent("_truncated", {"reason": reason, "steps": steps})
+        yield LoopEvent("_complete", {"text": text})
+        return
 
     def _call(self, bound: Any, messages: list[dict[str, Any]], *, stream: bool):
         """调一次模型。流式时逐块吐事件，最后返回聚合后的完整消息。"""
@@ -499,6 +607,36 @@ def _clamp_args(args: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _fold_turn_tool_results(messages: list[dict[str, Any]], keep_from: int) -> int:
+    """本轮轨迹过长时折叠较早的工具结果（保留开头摘要）。
+
+    只动基线边界之后的本轮 tool 消息，不改历史；返回折叠条数。
+    触发线 80% 预算、压到 50% 预算，给后续步骤留出空间。
+    """
+    trigger = int(_TURN_CHAR_BUDGET * _FOLD_TRIGGER_RATIO)
+    target = int(_TURN_CHAR_BUDGET * _FOLD_TARGET_RATIO)
+    total = sum(_msg_chars(m) for m in messages)
+    if total <= trigger:
+        return 0
+    folded = 0
+    for i in range(max(0, keep_from), len(messages)):
+        m = messages[i]
+        if not isinstance(m, dict) or m.get("role") != "tool":
+            continue
+        content = str(m.get("content") or "")
+        if len(content) <= _FOLDED_RESULT_LIMIT:
+            continue
+        m["content"] = (
+            content[:_FOLDED_RESULT_LIMIT]
+            + "\n（本轮较早的工具结果已折叠；需要细节请重新调用对应工具查看）"
+        )
+        folded += 1
+        total = sum(_msg_chars(item) for item in messages)
+        if total <= target:
+            break
+    return folded
+
+
 def _fit_turn_budget(messages: list[dict[str, Any]], keep_from: int) -> int:
     """轮内字符预算兜底：超预算时丢**基线历史**里最早的消息。返回新的 keep_from。
 
@@ -542,6 +680,7 @@ __all__ = [
     "LoopEvent",
     "LoopResult",
     "MAX_TOOL_STEPS",
+    "SOFT_TOOL_STEPS",
     "assistant_message",
     "short",
     "system_message",

@@ -8,11 +8,19 @@
 
 from __future__ import annotations
 
-from app.pipeline.generation import inherit_previous_location, resolve_location
+from app.pipeline.generation import (
+    infer_scene_location,
+    inherit_previous_location,
+    resolve_location,
+)
 
 ALIAS = {
     "劳山": "loc_001", "观宇": "loc_002", "王生家": "loc_003",
     "loc_001": "loc_001", "loc_002": "loc_002", "loc_003": "loc_003",
+}
+ALIAS6 = {
+    "蟠桃会": "loc_001", "天庭": "loc_002", "花果山": "loc_003", "灌江口": "loc_004",
+    "loc_001": "loc_001", "loc_002": "loc_002", "loc_003": "loc_003", "loc_004": "loc_004",
 }
 ALIAS5 = {
     "劳山": "loc_001", "观宇": "loc_002", "宴席": "loc_003",
@@ -103,3 +111,31 @@ def test_强线索场景不沿用上一场() -> None:
         "loc_003", "loc_002", True, "王生家堂屋，妻子笑弯了腰") == "loc_003"
     assert inherit_previous_location(
         "loc_003", None, False, "王生走到道士面前") == "loc_003"
+
+
+def test_目的冲突里的异地名词不带偏场景地点() -> None:
+    """2026-12-26 实测：scene_002 动作在天庭大殿、purpose 提蟠桃会玉盘，不能被带成蟠桃会。"""
+    assert infer_scene_location(
+        "loc_001",
+        scene_title="第1集·第2场",
+        action_text="天庭大殿，玉帝端坐宝座，案上摆着被砸碎的蟠桃会玉盘。",
+        purpose="玉帝震怒，下令派十万天兵下界围剿花果山。",
+        conflict="玉帝以天庭权威镇压孙悟空，维护秩序。",
+        alias_to_id=ALIAS6,
+        fallback="loc_001",
+        prev_loc="loc_001",
+    ) == "loc_002"
+
+
+def test_举荐异地真君仍留在本场天庭() -> None:
+    """scene_004 purpose 提灌江口杨戬，但动作发生在天庭大殿 → 天庭。"""
+    assert infer_scene_location(
+        "loc_004",
+        scene_title="第1集·第4场",
+        action_text="天庭大殿，玉帝手中捏着败报，指节发白。观音手持净瓶缓步进殿。",
+        purpose="天兵屡败后，观音举荐灌江口二郎显圣真君杨戬出战。",
+        conflict="玉帝因天兵屡败而焦躁，观音以举荐打破僵局。",
+        alias_to_id=ALIAS6,
+        fallback="loc_001",
+        prev_loc="loc_003",
+    ) == "loc_002"

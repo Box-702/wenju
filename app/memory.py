@@ -28,6 +28,7 @@ log = logging.getLogger(__name__)
 RECENT_KEEP = 16
 COMPRESS_TRIGGER = 10  # 待压缩消息至少这么多条才调一次 LLM，避免频繁摘要拖慢回复
 SUMMARY_INPUT_CHAR_LIMIT = 12_000  # 单次摘要的新对话上限；剩余消息留在上下文，后续继续摘要
+COMPRESS_CHAR_TRIGGER = SUMMARY_INPUT_CHAR_LIMIT  # 待压缩段字符达到一档摘要输入预算就提前压，不等消息条数阈值
 SUMMARY_SOURCE_ID_LIMIT = 2_000  # 有界保留摘要输入 ID；超出时明确标记来源清单不完整。
 EVIDENCE_REVIEW_CONTENT_LIMIT = 12_000  # 所选不同来源的全文总字数，不截断原文。
 
@@ -46,12 +47,14 @@ def learn_from_decision(
     instruction: str,
     feedback: str | None = None,
     patch_count: int = 0,
+    source_ref: dict[str, Any] | None = None,
 ) -> None:
     """从用户对改编提议的审阅动作沉淀记忆（确定性文本，不调 LLM）。
 
     接受 → 项目决定（这轮改了什么，后续对话延续这个方向）；
     拒绝/重新生成带反馈 → 对话反馈（用户不想要什么，重试时避开）。
     失败不抛出：学习是副产品，绝不能挡住审阅主流程。
+    source_ref 记录来源动作（如 agent_run_id），供后续审计与整理回溯。
     """
     try:
         instruction = (instruction or "").strip()
@@ -63,7 +66,7 @@ def learn_from_decision(
             content += "——后续改编保持这个方向。"
             store.add_memory(
                 kind="decision", scope="project", project_id=project_id,
-                content=content, source="auto",
+                content=content, source="auto", source_ref=source_ref,
             )
         elif action in ("reject", "regenerate") and feedback:
             label = "拒绝" if action == "reject" else "要求重新生成"
@@ -71,7 +74,7 @@ def learn_from_decision(
                 kind="feedback", scope="conversation", project_id=project_id,
                 conversation_id=conversation_id,
                 content=f"{label}了「{instruction or '上一版'}」，反馈：{feedback}。重写时避开这个方向。",
-                source="auto",
+                source="auto", source_ref=source_ref,
             )
     except Exception as e:  # noqa: BLE001
         log.warning("从审阅决策学习记忆失败（不阻断审阅）：%s", e)
@@ -132,6 +135,20 @@ def _message_recorded_at(item: Any) -> str | None:
     return value.astimezone(UTC).isoformat(timespec="microseconds")
 
 
+def _compress_trigger_reasons(
+    pending: list[Any], pending_chars: int, partial: dict[str, Any],
+) -> list[str]:
+    """本次摘要被哪些条件触发：partial / count（条数）/ char（字符水位）。"""
+    reasons: list[str] = []
+    if partial:
+        reasons.append("partial")
+    if len(pending) >= COMPRESS_TRIGGER:
+        reasons.append("count")
+    if pending_chars >= COMPRESS_CHAR_TRIGGER:
+        reasons.append("char")
+    return reasons
+
+
 def compress_history_if_needed(
     store: Store,
     llm: Any,
@@ -173,11 +190,15 @@ def compress_history_if_needed(
     if not getattr(llm, "available", False):
         return old_summary, messages[pending_start:]
     partial = state.get("partial") or {}
-    if not pending or (len(pending) < COMPRESS_TRIGGER and not partial):
+    pending_chars = sum(len((item.content or "").strip()) + 5 for item in pending)
+    reasons = _compress_trigger_reasons(pending, pending_chars, partial)
+    if not pending or not reasons:
         # 没攒够新内容：沿用旧摘要。此前 pending 段（覆盖点之后、最近窗口之前）
         # 既不在摘要也不进上下文——不足触发阈值时它「暂时失忆」。现在把它并进
         # 返回窗口：条数少（<10），成本可忽略，事实不丢。
+        # 条数之外再加字符水位：几条超长消息可能在触发条数前就顶到轮内预算。
         return old_summary, messages[pending_start:]
+    trigger = "+".join(reasons)
 
     batch = []
     size = 0
@@ -204,6 +225,13 @@ def compress_history_if_needed(
             offset, valid = 0, False
         base = str(partial.get("summary") or old_summary) if valid else old_summary
         end = min(len(content), offset + SUMMARY_INPUT_CHAR_LIMIT - 5)
+        log.info(
+            "会话摘要触发 conversation=%s trigger=%s pending=%d条/%d字 "
+            "batch=1条/%d字 remaining=%d条",
+            conversation_id, trigger, len(pending), pending_chars,
+            max(0, end - offset),
+            len(pending) if end < len(content) else len(pending) - 1,
+        )
         try:
             new_summary = _summarize(llm, base, [SimpleNamespace(role=item.role, content=content[offset:end])])
             if not new_summary:
@@ -220,6 +248,12 @@ def compress_history_if_needed(
             return old_summary, messages[pending_start:]
         store.set_conversation_summary(conversation_id, _summary_state(state, new_summary, [item]))
         return new_summary, messages[pending_start + 1:]
+    log.info(
+        "会话摘要触发 conversation=%s trigger=%s pending=%d条/%d字 "
+        "batch=%d条/%d字 remaining=%d条",
+        conversation_id, trigger, len(pending), pending_chars,
+        len(batch), size, len(pending) - len(batch),
+    )
     try:
         new_summary = _summarize(llm, old_summary, batch)
         if not new_summary:

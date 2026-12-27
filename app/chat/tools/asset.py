@@ -107,6 +107,17 @@ def build_asset_tools(ctx: ToolContext) -> list[Any]:
                 lines.append(f"- {v.name}（voice_id: {v.voice_id}，角色 {v.character_id or '未绑定'}）")
             blocks.append("\n".join(lines))
 
+        voice_refs = style.get("voice_references") or {}
+        if voice_refs:
+            lines = ["【角色参考音频（出片时优先发给视频模型）】"]
+            for cid, ref in list(voice_refs.items())[:12]:
+                if isinstance(ref, dict):
+                    label = ref.get("name") or ref.get("asset_id") or ref.get("url") or ""
+                else:
+                    label = str(ref or "")
+                lines.append(f"- {cid} → {label}")
+            blocks.append("\n".join(lines))
+
         return "\n".join(blocks)
 
     @tool
@@ -335,5 +346,50 @@ def build_asset_tools(ctx: ToolContext) -> list[Any]:
         )
         return f"已把素材 {aid} 挂到 {touched} 个镜头上（新镜头版本 {new_version.id}）。"
 
+    @tool
+    def set_voice_reference(project_id: str, character: str, asset_id: str = "") -> str:
+        """给角色绑定/清除用户传入的参考音频（D-121）。出片时它会作为参考音色发给视频模型，优先于默认音色描述；不传 asset_id 或传空串=清除，回到描述驱动音色。
+
+        参数：project_id=项目 id；character=角色名或角色 id；
+        asset_id=音频素材 id（先用 list_assets(project_id, kind="audio") 或 search_assets 查到真实 id，
+        用户没上传就先请他在资产库「导入」里上传）；音频需属于本作品、2–15 秒。
+        """
+        p = ctx.project(project_id)
+        version = ctx.store.latest_version(p)
+        if version is None:
+            return "还没有剧本版本，先先生成初稿。"
+        from ...media.assets import build_index
+        from ...media.library import apply_library_patch
+
+        idx = build_index(version.script)
+        cid = idx.resolve(character) or character
+        if cid not in {c.id for c in version.script.characters}:
+            return f"剧本里没有「{character}」这个角色。"
+        name = idx.display(cid)
+        aid = (asset_id or "").strip()
+        if aid:
+            asset = ctx.store.get_asset(aid)
+            if asset is None:
+                return f"没有这个素材：{aid}。先用 list_assets(project_id, kind=\"audio\") 查音频素材 id。"
+            if asset.project_id != p.id:
+                return f"素材 {aid} 不属于本作品，不能作为参考音频。"
+            if asset.kind != "audio":
+                return "参考音频必须是一段音频素材。"
+            dur = getattr(asset, "duration_sec", None)
+            if dur is not None and not (2.0 <= float(dur) <= 15.0):
+                return f"参考音频时长 {float(dur):.1f} 秒，需在 2–15 秒之间。"
+            change: dict[str, Any] = {"reference_audio": {
+                "asset_id": asset.id, "url": asset.url, "name": asset.name or "",
+            }}
+        else:
+            change = {"reference_audio": ""}
+        style = ctx.store.get_video_style(p.id) or {}
+        merged = apply_library_patch(style, {"characters": {cid: change}}, version.script)
+        ctx.store.set_video_style(p.id, merged)
+        if aid:
+            return (f"已把音频「{asset.name or aid}」设为角色「{name}」的参考音频；"
+                    "出片时会作为参考音色发给视频模型，优先于默认音色描述。")
+        return f"已清除角色「{name}」的参考音频，回到描述驱动音色。"
+
     return [list_assets, create_location_state, select_location_state,
-            clone_voice, search_assets, save_asset, attach_asset]
+            clone_voice, search_assets, save_asset, attach_asset, set_voice_reference]

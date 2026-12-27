@@ -45,6 +45,16 @@ def _continue_after_choice(*, thread: str, project_id: str | None) -> None:
         log.warning("确认卡拍板后的自动续跑入队失败：%s", exc)
 
 
+def _resume_turns_after_choice(thread: str) -> None:
+    """确认卡拍板 / 取消 / 失效后放行因等卡而停在队列里的消息。"""
+    try:
+        resume = getattr(deps.chat_turn_queue(), "resume", None)
+        if resume:
+            resume(thread)
+    except Exception as exc:  # noqa: BLE001  放行失败不该把确认回执变成 500
+        log.warning("确认卡处理后放行排队消息失败：%s", exc)
+
+
 class QueuedChatRequest(ChatRequest):
     request_id: str = Field(min_length=8, max_length=100)
     guide: bool = False
@@ -338,6 +348,8 @@ def _acquire_turn_thread(payload: ChatRequest, conversation_id: str | None) -> s
 def chat(payload: ChatRequest) -> dict[str, Any]:
     """对话式 Agent 的一轮非流式对话（同一会话串行，见 _acquire_turn_thread）。"""
     conversation_id = _resolve_conversation(payload.project_id, payload.conversation_id)
+    thread = conversation_id or chat_svc.GLOBAL_THREAD
+    is_choice_action = bool(payload.meta and payload.meta.get("intent") == "confirm_options")
     held = _acquire_turn_thread(payload, conversation_id)
     try:
         result = chat_svc.chat_once(
@@ -351,21 +363,24 @@ def chat(payload: ChatRequest) -> dict[str, Any]:
             runner=deps.subagent_runner(),
         )
         if result.get("choice_confirmed"):
-            thread = str(result.get("thread_id") or conversation_id or chat_svc.GLOBAL_THREAD)
             _continue_after_choice(
-                thread=thread,
+                thread=str(result.get("thread_id") or thread),
                 project_id=result.get("project_id") or payload.project_id,
             )
         return result
     finally:
         if held:
             chat_svc.release_thread(held)
+        if is_choice_action:
+            _resume_turns_after_choice(thread)
 
 
 @router.post("/chat/stream")
 async def chat_stream(payload: ChatRequest) -> StreamingResponse:
     """对话式 Agent 的 SSE 流式对话（工具轨迹 + 正文增量 + done）。"""
     conversation_id = _resolve_conversation(payload.project_id, payload.conversation_id)
+    thread = conversation_id or chat_svc.GLOBAL_THREAD
+    is_choice_action = bool(payload.meta and payload.meta.get("intent") == "confirm_options")
     held = _acquire_turn_thread(payload, conversation_id)
     handed_off = False
     try:
@@ -397,6 +412,8 @@ async def chat_stream(payload: ChatRequest) -> StreamingResponse:
                 # 互斥位必须释放，不然这个会话会被一次断开的请求永久锁死。
                 if held:
                     chat_svc.release_thread(held)
+                if is_choice_action:
+                    _resume_turns_after_choice(thread)
 
         response = StreamingResponse(
             event_source(),
@@ -410,6 +427,8 @@ async def chat_stream(payload: ChatRequest) -> StreamingResponse:
         # 构造响应阶段就抛了异常（还没交棒）：就地释放，别把会话锁死。
         if held and not handed_off:
             chat_svc.release_thread(held)
+            if is_choice_action:
+                _resume_turns_after_choice(thread)
 
 
 @router.get("/chat/history")

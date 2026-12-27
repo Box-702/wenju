@@ -325,3 +325,61 @@ def test_max_steps_respected(steps):
     result = _loop(FakeModel(script, stream=False), max_steps=steps).run([user_message("hi")])
     assert result.truncated is True
     assert len(result.events) == steps * 2
+
+
+def test_budget_exhausted_wrap_up_uses_model_summary():
+    """跑到硬上限时不吐罐头话：最后调一次不绑工具的模型，让它交代进度。
+
+    FakeModel 最后一条是纯文本 → 收尾调用应把它当作最终回复。
+    """
+    script = [
+        AIMessage(content="", tool_calls=[{"name": "echo", "args": {"x": 1}, "id": "c1"}]),
+        AIMessage(content="", tool_calls=[{"name": "echo", "args": {"x": 2}, "id": "c2"}]),
+        AIMessage(content="已完成两处修改，还差最后一处。"),
+    ]
+    model = FakeModel(script, stream=False)
+    result = _loop(model, max_steps=2).run([user_message("hi")])
+    assert result.truncated is True
+    assert result.text == "已完成两处修改，还差最后一处。"
+    assert len(result.events) == 4
+    # 收尾调用不能再绑工具（模型返回脚本里的文本，没有 tool_calls 被执行）
+    assert len(model.calls) == 3
+
+
+def test_soft_budget_injects_internal_notice_once():
+    """软预算只注入一次内部提醒，不打断循环、不要求用户说「继续」。"""
+    script = [
+        AIMessage(content="", tool_calls=[{"name": "echo", "args": {"x": i}, "id": f"c{i}"}])
+        for i in range(4)
+    ] + [AIMessage(content="完成")]
+    model = FakeModel(script, stream=False)
+    result = _loop(model, max_steps=5, soft_steps=2).run([user_message("hi")])
+    assert result.truncated is False and result.text == "完成"
+    hits = sum(1 for m in model.calls[-1] if "接近本轮预算上限" in str(m.content))
+    assert hits == 1
+
+
+def test_repeated_identical_calls_trip_no_progress_breaker():
+    """同一工具+同样参数连续 3 步打转 → 提前收尾，不把 32 步烧光。"""
+    script = [
+        AIMessage(content="", tool_calls=[{"name": "echo", "args": {"x": 1}, "id": f"c{i}"}])
+        for i in range(3)
+    ] + [AIMessage(content="连续重复调用，已停下；已完成 X。")]
+    model = FakeModel(script, stream=False)
+    result = _loop(model, max_steps=10).run([user_message("hi")])
+    assert result.truncated is True
+    assert len(result.events) == 3 * 2  # 步数 3 就熔断
+    assert "连续重复调用" in result.text
+
+
+def test_consecutive_failures_trip_breaker():
+    """连续 3 步全部工具失败 → 提前收尾，避免继续烧预算。"""
+    script = [
+        AIMessage(content="", tool_calls=[{"name": "echo", "args": {"x": i}, "id": f"c{i}"}])
+        for i in range(3)
+    ] + [AIMessage(content="工具持续失败，已停下。")]
+    model = FakeModel(script, stream=False)
+    result = _loop(model, [FakeTool(boom=True)], max_steps=10).run([user_message("hi")])
+    assert result.truncated is True
+    assert len(result.events) == 3 * 2
+    assert "工具持续失败" in result.text

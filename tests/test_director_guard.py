@@ -14,6 +14,10 @@ from app.crew.director import (
     action_budget,
     count_action_phrases,
     count_action_units,
+    enforce_action_floor,
+    enforce_detail_floor,
+    enforce_min_shot_duration,
+    enforce_shot_type_mix,
 )
 from app.domain import (
     Character,
@@ -522,3 +526,115 @@ def test_组归一化_不足最小体量拆回单镜():
     assert a.group_id == "" and b.group_id == ""          # 3s < 4s 最小体量 → 拆
     assert c.group_id == "g2" and d.group_id == "g2"      # 4s == 最小体量 → 保留
     assert GROUP_MIN_SEC == 4.0
+
+
+# ---------- 确定性细节/景别/动作闸门（2026-12-26 eval 修复）----------
+
+
+def _gate_shot(i: int, **kw) -> Shot:
+    data = {
+        "id": f"shot_scene_001_{i:03d}", "scene_id": "scene_001", "order": i,
+        "duration_sec": 4.0, "function": "action", "shot_type": "medium",
+        "subject": "甲站着", "action": "甲起身走到门前", "final_frame": "甲停在门前",
+    }
+    data.update(kw)
+    return Shot.model_validate(data)
+
+
+def test_enforce_shot_type_mix_caps_closeups_and_adds_wide():
+    shots = [_gate_shot(i, shot_type="close_up") for i in range(8)]
+    breakdowns = [SceneBreakdown(scene_id="scene_001", shots=shots)]
+    out, notes = enforce_shot_type_mix(breakdowns)
+    got = out[0].shots
+    closes = [s for s in got if s.shot_type in ("close_up", "extreme_close_up")]
+    assert len(closes) / len(got) <= 0.4
+    assert any(s.shot_type in ("wide", "extreme_wide") for s in got)
+    assert notes
+
+
+def test_enforce_detail_floor_fills_final_frame_lighting_and_motif():
+    from app.crew.dramaturgy import audit_breakdowns
+
+    scene = Scene(
+        id="scene_001", title="内景测试场", chapter_refs=["ch_001"], location_id="loc_a",
+        characters=["char_a"], purpose="p", conflict="c", time="夜",
+    )
+    script = Script(
+        title="测试", source=Source(chapter_count=1, chapter_ids=["ch_001"]), logline="测",
+        characters=[Character(id="char_a", name="甲")],
+        locations=[Location(id="loc_a", name="屋")],
+        scenes=[scene],
+    )
+    shots = [
+        _gate_shot(0, action="甲低头抿了抿嘴", lighting="", background_action="", final_frame=""),
+        _gate_shot(1, action="甲起身走到门前", lighting="", background_action="", final_frame=""),
+    ]
+    breakdowns = [SceneBreakdown(scene_id="scene_001", shots=shots)]
+    out, notes = enforce_detail_floor(breakdowns, script)
+    for s in out[0].shots:
+        assert str(s.final_frame or "").strip()
+        assert str(s.lighting or "").strip()
+        assert str(s.background_action or "").strip()
+    joined = " ".join(audit_breakdowns(out))
+    assert "没有写 final_frame" not in joined
+    assert "只有「身体微动作」" not in joined
+    assert notes
+    # 兜底主光不能写死光源词（否则会在 LNG-04 里和风格指南冲突）
+    from evals.assertions import _LIGHT_SOURCES
+    from app.crew.director import _default_lighting
+    for ie in ("内景", "外景"):
+        for t in ("夜", "日", ""):
+            sample = _default_lighting(type("S", (), {"time": t, "interior_exterior": ie, "title": ""})())
+            assert not any(w in sample for w in _LIGHT_SOURCES), (ie, t, sample)
+
+
+def test_enforce_action_floor_brings_thin_ratio_under_30_percent():
+    shots = [
+        _gate_shot(i, action=("甲抿了抿嘴" if i < 4 else "甲起身走到门前"))
+        for i in range(9)
+    ]
+    breakdowns = [SceneBreakdown(scene_id="scene_001", shots=shots)]
+    out, notes = enforce_action_floor(breakdowns)
+    thin = [s for s in out[0].shots
+            if count_action_phrases(s.action) <= 2
+            and not any(k in s.action for k in ("起身", "走", "转身"))]
+    assert len(thin) <= 0.3 * len(out[0].shots)
+    assert notes
+
+
+def test_enforce_min_shot_duration_raises_only_ungrouped():
+    shots = [
+        _gate_shot(0, duration_sec=3.0),
+        _gate_shot(1, duration_sec=2.0, group_id="g1", group_index=0),
+        _gate_shot(2, duration_sec=2.0, group_id="g1", group_index=1),
+    ]
+    out, notes = enforce_min_shot_duration([SceneBreakdown(scene_id="scene_001", shots=shots)])
+    got = {s.id: s for s in out[0].shots}
+    assert got["shot_scene_001_000"].duration_sec == 4.0
+    assert got["shot_scene_001_001"].duration_sec == 2.0
+    assert notes
+
+
+def test_lighting_reconcile_aligns_shot_sources_to_guide():
+    from app.crew.lighting import (
+        lighting_notes_for_art,
+        reconcile_director_lighting,
+    )
+    from app.domain import StyleGuide
+
+    shots = [
+        _gate_shot(0, lighting="日光从画面右侧打来，人物半边脸在阴影里"),
+        _gate_shot(1, lighting="台灯暖黄光从左侧照下，背景压暗"),
+    ]
+    bds = [SceneBreakdown(scene_id="scene_001", shots=shots)]
+    guide = StyleGuide(
+        lighting_style="低调暖光为主",
+        environment_descriptions={"屋": "头顶一盏台灯，光线从上方打下"},
+    )
+    fixed = reconcile_director_lighting(bds, guide)
+    assert fixed == 1
+    assert "台灯" in bds[0].shots[0].lighting
+    assert "日光" not in bds[0].shots[0].lighting
+    assert "台灯" in bds[0].shots[1].lighting  # 已一致的不动
+    notes = lighting_notes_for_art(bds)
+    assert "导演分镜" in notes and "台灯" in notes

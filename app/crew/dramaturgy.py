@@ -136,10 +136,16 @@ _CAMERA_MOVE_RE = re.compile(
 # 「一镜多运镜」（「在靠门地面拉出一道冷光带」里的「拉出」被当成 pull-out）。
 # 分级之后两头都不再漏：强动词无条件命中，弱动词才要求语境。
 _CAMERA_MOVE_STRONG_RE = re.compile(
-    r"(推近|急推|拉远|急拉|推进|横移|摇镜|摇向|横摇|上摇|下摇|环绕|跟拍|跟随|升降|俯冲|甩镜|变焦)"
+    r"(推近|急推|拉远|急拉|推进|横移|摇镜|摇向|横摇|上摇|下摇|向上摇|向下摇|"
+    r"环绕|跟拍|跟随|升降|俯冲|甩镜|变焦)"
     r"|\b(push[- ]?in|pull[- ]?out|push[- ]?back|pan|tilt|orbit|tracking|dolly|crane|zoom)\b",
     re.IGNORECASE,
 )
+
+#: 「固定机位」类说法：与运动描述同时出现 = 自相矛盾（003_013 实测：
+#: camera=tilt up，正文写「固定机位，镜头…向上摇」；审计此前只认「上摇」
+#: 不认「向上摇」，也没把固定机位当成一种运动类型）。
+_STATIC_CAMERA_RE = re.compile(r"(固定机位|机位固定不动|全程不移动|固定镜头|static camera)", re.IGNORECASE)
 
 # 弱运镜动词：日常义与镜头义都有（拉近/推入/后拉），必须**同一分句**里出现
 # 镜头语境词才算运镜。「拉出」整条移出——它只出现在「拉出一道冷光带」这种
@@ -152,7 +158,9 @@ _CAMERA_MOVE_WEAK_RE = re.compile(r"(拉近|推入|后拉)")
 #
 # 「晃动」必须带镜头语境才算：实测真实提示词里「油灯火苗偶尔被穿堂风带得晃动，
 # 光影随之轻颤」说的是**烛火**不是机位——按字面匹配会把这 11 个镜头全误报。
-_HANDHELD_STRONG_RE = re.compile(r"(手持|机身晃|机身带)")
+_HANDHELD_STRONG_RE = re.compile(
+    r"(机身晃|机身带|手持(?:晃动|抖动|呼吸|跟拍|拍摄|运镜|感))"
+)
 _HANDHELD_WEAK_RE = re.compile(r"(晃动|晃了晃|轻微晃)")
 # 镜头语境词（手持用）：与 _CAMERA_CONTEXT_WORDS 同源，但不含「画面」——
 # 「画面轻微晃动」可以是任何东西在晃。
@@ -165,7 +173,7 @@ _CAMERA_MOVE_CANONICAL: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("推", ("推近", "急推", "推进", "拉近", "推入", "push-in", "dolly", "push in")),
     ("拉", ("拉远", "急拉", "后拉", "pull-out", "push-back", "pull out")),
     ("横移", ("横移",)),
-    ("摇", ("摇镜", "摇向", "横摇", "上摇", "下摇", "pan", "tilt")),
+    ("摇", ("摇镜", "摇向", "横摇", "上摇", "下摇", "向上摇", "向下摇", "pan", "tilt")),
     ("环绕", ("环绕", "orbit")),
     ("跟", ("跟拍", "跟随", "tracking")),
     ("升降", ("升降", "crane")),
@@ -199,6 +207,35 @@ def canonical_camera_moves(verbs: list[str]) -> list[str]:
 _CAMERA_CONTEXT_WORDS = (
     "镜头", "摄影机", "摄像机", "机位", "运镜", "视角", "构图", "景别", "画面", "camera", "shot",
 )
+
+
+# 「手持」不再裸匹配：真实提示词里有「手持净瓶」「手持长戟」这类道具持有，
+# 以前都被当成手持机位（2026-12-26 实测）。
+
+def strip_anchor_blocks(text: str) -> str:
+    """剥掉提示词头部的资产锚块（环境锚 @场景(loc_xxx)：… 与人物锚 人物：…）。
+
+    这些锚是设计性逐字复用：同一份外观描述既出现在头部锚块，也会被正文重述。
+    逐镜检查（重复子句、本镜运镜、长度）只看正文，不该把锚当正文算。
+    """
+    if not text:
+        return text
+    out = text
+    env_head = re.match(
+        r"^\s*@[^（(：。]{1,30}[（(](?:loc|env)_[^）)]+[）)][：:][^。]*。?\s*",
+        out,
+    )
+    if env_head:
+        out = out[env_head.end():]
+    cast_head = re.match(r"^\s*(?:人物|Characters)[：:][^。]*。?\s*", out)
+    if cast_head:
+        out = out[cast_head.end():]
+    return out
+
+
+def strip_palette_tail(text: str) -> str:
+    """剥掉末尾由风格指南追加的主色调尾注（不属于本镜正文）。"""
+    return re.sub(r"(?:\s*主色调\s+[^。]*。?\s*)$", "", text or "").strip()
 
 
 def _mentions_handheld(text: str) -> bool:
@@ -256,6 +293,18 @@ def find_camera_moves(text: str, *, context_window: int | None = None) -> list[s
     for sent in _split_sentences(text):
         spans = _clause_spans(sent)
         for m in _CAMERA_MOVE_STRONG_RE.finditer(sent):
+            clause = sent
+            for lo, hi in spans:
+                if lo <= m.start() < hi:
+                    clause = sent[lo:hi]
+                    break
+            # 「距镜头由四米拉远至十米」是人物走远，不是镜头后拉（003_015 实测误报）
+            if m.group(0) in ("拉远", "拉近") and re.search(r"(距镜头|距离|相距)", clause):
+                continue
+            # 「跟随他的视线 / 把注意力递给画外」是视线引导，不是机位跟随
+            if m.group(0) in ("跟随", "跟拍") and re.search(r"(视线|目光|眼神|注意力)", clause) \
+                    and not _has_camera_context(clause):
+                continue
             out.append(m.group(0))
         for m in _CAMERA_MOVE_WEAK_RE.finditer(sent):
             clause = ""
@@ -601,35 +650,85 @@ def audit_breakdowns(breakdowns: list[Any]) -> list[str]:
 # ---------- 摄影指导侧：最终提示词审计（写进 prompt_audit 供人工审阅） ----------
 
 
-def audit_video_prompt(shot: dict[str, Any], *, style_context: str = "") -> list[str]:
+#: 逐镜审计只量「可控正文」：去掉环境/人物锚、全片风格段、主色调尾注之后
+#: 再按字数预算判断。旧版 250 字量整条提示词——锚+声音层+色板光必需块就
+#: 超过 300 字，17/20 镜全被报过长，审阅者对黄标脱敏（2026-12-26 复盘）。
+#: 组提示词每个机位同样是一份完整正文，预算按机位数线性放大。
+_PROMPT_BODY_BUDGET = 500
+
+
+def _shot_segments(text: str) -> list[str]:
+    """把组提示词按机位切成段；单镜提示词原样返回一段。
+
+    组提示词里每个机位是独立镜头：运镜冲突、多运镜、手持冲突、句内重复
+    都必须**按段**判，不能把 Shot 1 的「固定机位」和 Shot 2 的「推进」混在一起。
+    """
+    if re.search(r"镜头\d+（\d+秒）", text):
+        parts = re.split(r"(?=镜头\d+（\d+秒）：)", text)
+        return [p for p in parts if p.strip()] or [text]
+    if re.search(r"\[Shot \d+\]", text):
+        parts = re.split(r"(?=\[Shot \d+\])", text)
+        return [p for p in parts if p.strip()] or [text]
+    return [text]
+
+
+def audit_video_prompt(
+    shot: dict[str, Any],
+    *,
+    style_context: str = "",
+    location_names: list[str] | tuple[str, ...] | None = None,
+) -> list[str]:
     """对最终 video_prompt 做第二道审计，返回人类可读的提醒列表。
 
     只报「修了会明显出片」的问题；风格偏好类不报（沿用质检的教训：
     把小瑕疵也算 FAIL 会让审阅者对告警脱敏）。
 
     参数：
-      shot          —— 镜头 dict，至少含 video_prompt；若有 camera 字段（运镜轨迹）会更准
-      style_context —— 全片风格段（美术指导的 camera_style）。用于排除「本镜没有的运镜」：
-                       风格段每个镜头都带一遍，不排除会把所有镜头都误判成一镜多运镜。
+      shot           —— 镜头 dict，至少含 video_prompt；若有 camera 字段（运镜轨迹）会更准
+      style_context  —— 全片风格段（美术指导的 camera_style）。用于排除「本镜没有的运镜」：
+                        风格段每个镜头都带一遍，不排除会把所有镜头都误判成一镜多运镜。
+      location_names —— 剧本里的地点名列表；用于核对提示词头部场景锚与正文地点是否串场。
     """
     prompt = str(shot.get("video_prompt") or "").strip()
     if not prompt:
         return []
     issues: list[str] = []
-    if len(prompt) < 20:
+    own_text = strip_anchor_blocks(strip_style_block(prompt, style_context))
+    body_text = strip_palette_tail(own_text)
+    if len(body_text) < 20:
         issues.append("提示词过短：没有给模型可渲染的物理事实，几乎必然自由发挥")
     # 提示词过长（2026-11-20《替身v2》复盘）：实测 770 字/镜里锚占 500+ 字，
-    # 尾部台词与动作被模型忽略（4 个台词镜只有 2 个真出人声）。新粒度目标
-    # 一个分镜 ≤250 字（锚已瘦身，见 style-guide 字数预算）。组提示词（多机位）
-    # 按机位数放宽：每多一个机位多 200 字预算。
-    _n_cam = max(len(re.findall(r"镜头\d+（\d+秒）", prompt)),
-                 len(re.findall(r"\[Shot \d+\]", prompt)), 1)
-    _cap = 250 + max(0, _n_cam - 1) * 200
-    if len(prompt) > _cap:
+    # 尾部台词与动作被模型忽略（4 个台词镜只有 2 个真出人声）。
+    # 2026-12-26 改口径：只量可控正文（去锚/风格段/色板），单分镜正文预算 500 字
+    # ——实测当前格式正文 300–460 字是正常密度，旧 250 字整条口径已失效。
+    # 组提示词（多机位）每个机位同样是一份完整正文：预算 = 500 × 机位数。
+    _n_cam = max(len(re.findall(r"镜头\d+（\d+秒）", body_text)),
+                 len(re.findall(r"\[Shot \d+\]", body_text)), 1)
+    _cap = _PROMPT_BODY_BUDGET * _n_cam
+    if len(body_text) > _cap:
         issues.append(
-            f"提示词过长（{len(prompt)} 字，单分镜预算 {_cap} 字）：锚墙重述会让模型"
+            f"提示词过长（正文 {len(body_text)} 字，单分镜预算 {_cap} 字）：锚墙重述会让模型"
             "只执行前几句、忽略尾部台词与动作——压缩环境/人物锚，一个分镜只写一个小事件"
         )
+    # 场景锚与正文地点不一致（2026-12-26 复盘）：scene_004 正文写「天庭大殿」，
+    # 头部却注入 @灌江口(loc_004) 的江水/晨雾锚，模型同时收到两套场景指令。
+    if location_names:
+        m_anchor = re.match(r"^\s*@([^（(：。]{1,30})[（(]loc_[^）)]+[）)][：:]", prompt)
+        if m_anchor:
+            anchor_name = m_anchor.group(1).strip()
+            # 只看正文开头（场景交代第一句）；对白里提一句「灌江口二郎」不算串场。
+            head = body_text[:60]
+            if anchor_name and anchor_name not in head:
+                other = next(
+                    (str(n) for n in location_names
+                     if n and len(str(n)) >= 2 and str(n) != anchor_name and str(n) in head),
+                    "",
+                )
+                if other:
+                    issues.append(
+                        f"场景锚与正文地点不一致：锚是「{anchor_name}」，正文写的是「{other}」"
+                        "——视频模型会收到两套场景指令，请核对场景地点与风格锚"
+                    )
     # 台词在句尾（旧兜底的位置病）：官方句式出现在最后 30 字内，模型最容易漏。
     # 新兜底把台词插进动作链中段，这里只提醒人工编辑时别又挪回末尾。
     _dlg_m = re.search(r"[:：]\s*[「『“\"]", prompt)
@@ -649,48 +748,134 @@ def audit_video_prompt(shot: dict[str, Any], *, style_context: str = "") -> list
     if quotes:
         issues.append(f"含引用台词（「{quotes[0][:12]}」）：旧写法会渲染成含混假说话，官方句式需在引号前加冒号：角色说话：「…」")
 
-    # 一镜多运镜：只看**本镜自己的**运镜——剥掉全片风格段，且要求动词带镜头语境。
-    # 动词先归一成运动类型（「推近」和「推进」是同一种，数成两种就是误报）。
-    own_text = strip_style_block(prompt, style_context)
-    verbs = find_camera_moves(own_text)
+    # 一镜多运镜 / 固定机位冲突 / 手持冲突 / 重复子句：都按**机位段**判
+    # （组提示词里每个 [Shot N] 是独立镜头；跨段混判会把 Shot1「固定机位」
+    # 和 Shot2「推进」判成矛盾，把每镜都有的「底噪…」判成重复）。
+    segments = _shot_segments(own_text)
     camera = shot.get("camera")
-    if isinstance(camera, dict):
-        verbs += find_camera_moves(str(camera.get("path") or ""))
-    flat = canonical_camera_moves(verbs)
-    if len(flat) >= 2:
-        issues.append(
-            "疑似一镜多运镜（" + "、".join(flat[:3]) + "）："
-            "一镜只保留一种主要运动，其余删掉或另起一镜"
-        )
-
-    # 手持晃动 vs 已声明的运镜：handheld 是**独立的机位类型**（_CAMERA_TYPES），
-    # 一镜已经有 dolly 再叠手持 = 两种机位运动（规则 1）。
-    # 规则 12 允许把「手持轻微晃动」当质感写，但那只在**本镜没有别的运镜**时成立；
-    # 本镜已声明运镜时，治 AI 味该用焦点游移 / 曝光起伏（镜头属性，不是机位运动）。
-    if flat and _mentions_handheld(own_text):
-        issues.append(
-            "本镜已声明运镜（" + "、".join(flat[:3]) + "），又写了手持晃动："
-            "手持是独立机位类型，一镜只留一种；治 AI 味改用焦点游移 / 曝光起伏"
-        )
-
-    # 同一句写两遍：多半是兜底逻辑重复追加，模型会当成两个连续动作。
-    # 先剥 lock 重述块——组提示词的跨切镜锚重述是设计性的，不是病（5.48）。
-    dup = find_repeated_clause(strip_lock_blocks(own_text))
-    if dup:
-        issues.append(
-            f"同一句写了两遍（「{dup[:18]}」）：视频模型会当成两个连续动作或两次运镜，删掉一处"
-        )
+    camera_path_verbs = (
+        find_camera_moves(str(camera.get("path") or "")) if isinstance(camera, dict) else []
+    )
+    for seg in segments:
+        verbs = find_camera_moves(seg)
+        if len(segments) == 1:
+            verbs += camera_path_verbs
+        flat = canonical_camera_moves(verbs)
+        if len(flat) >= 2:
+            msg = (
+                "疑似一镜多运镜（" + "、".join(flat[:3]) + "）："
+                "一镜只保留一种主要运动，其余删掉或另起一镜"
+            )
+            if msg not in issues:
+                issues.append(msg)
+        # 「固定机位」和任何运镜同时出现 = 两条互相打架的机位指令（2026-12-26 实测）。
+        if flat and _STATIC_CAMERA_RE.search(seg):
+            msg = (
+                "固定机位与运镜冲突（" + "、".join(flat[:3]) + "）："
+                "正文写了「固定机位」又描述了镜头运动——固定机位只在镜头不运动时写"
+            )
+            if msg not in issues:
+                issues.append(msg)
+        # 手持晃动 vs 已声明的运镜：handheld 是独立机位类型。
+        # 规则 12 允许把「手持轻微晃动」当质感写，但那只在本镜没有别的运镜时成立。
+        if flat and _mentions_handheld(seg):
+            msg = (
+                "本镜已声明运镜（" + "、".join(flat[:3]) + "），又写了手持晃动："
+                "手持是独立机位类型，一镜只留一种；治 AI 味改用焦点游移 / 曝光起伏"
+            )
+            if msg not in issues:
+                issues.append(msg)
+        # 同一句写两遍：先剥 lock 重述块与头部锚块（设计性重复不算病）。
+        dup = find_repeated_clause(strip_lock_blocks(seg))
+        if dup:
+            msg = (
+                f"同一句写了两遍（「{dup[:18]}」）：视频模型会当成两个连续动作或两次运镜，删掉一处"
+            )
+            if msg not in issues:
+                issues.append(msg)
     return issues
 
 
-def refresh_prompt_audits(shots: list[dict[str, Any]], *, style_context: str = "") -> None:
-    """就地刷新一组镜头 dict 的 prompt_audit 字段（人工编辑 prompt 后调用）。"""
+_ENV_ANCHOR_RE = re.compile(r"^\s*@[^（(：。]{1,30}[（(]loc_[^）)]+[）)][：:]")
+_CAST_ANCHOR_RE = re.compile(r"(?:^|。)\s*(?:人物|Characters)[：:]")
+
+
+def has_env_anchor(prompt: str) -> bool:
+    return bool(_ENV_ANCHOR_RE.search(str(prompt or "")))
+
+
+def has_cast_anchor(prompt: str) -> bool:
+    return bool(_CAST_ANCHOR_RE.search(str(prompt or "")))
+
+
+def has_sound_layer(prompt: str) -> bool:
+    text = str(prompt or "")
+    return "底噪" in text or bool(re.search(r"\b(ambient|soundscape|sfx|sound)\b", text, re.I))
+
+
+def _official_dialogue_present(prompt: str, line: str) -> bool:
+    core = str(line or "").strip().strip("「」『』“”\"'")
+    if not core:
+        return True
+    if core not in prompt:
+        return False
+    # 冒号挂在引号前 + 这句台词在引号里：官方音画同生句式
+    pat = re.compile(r"[:：]\s*[「『“\"][^」』”\"]*" + re.escape(core) + r"[」』”\"]")
+    return bool(pat.search(prompt))
+
+
+def prompt_structure_issues(
+    new_prompt: str,
+    old_prompt: str = "",
+    *,
+    dialogue_line: str = "",
+) -> list[str]:
+    """回归结构完整性：提示词编辑不能把头部锚、声音层、官方台词句式丢掉。
+
+    2026-12-26 实测：对话里 agent 用 edit_shot_prompt 整段重写，把 3 个镜头
+    写成 71–143 字的裸提示词（无环境/人物锚、无声音四层、台词无「」）。
+    这里按「旧提示词本来有的结构」做回归检查（对新项目/无锚镜头不误伤），
+    编辑工具据此拒绝并要求保留结构重试；审计提醒仍只报内容问题。
+    """
+    issues: list[str] = []
+    new = str(new_prompt or "")
+    old = str(old_prompt or "")
+    if has_env_anchor(old) and not has_env_anchor(new):
+        issues.append("缺少环境锚（@场景名(loc_xxx)：…）")
+    if has_cast_anchor(old) and not has_cast_anchor(new):
+        issues.append("缺少人物锚（人物：@角色(char_xxx)：…）")
+    if has_sound_layer(old) and not has_sound_layer(new):
+        issues.append("缺少声音层（底噪 + 秒事件 + 远近三层 + 收尾）")
+    if dialogue_line and not _official_dialogue_present(new, dialogue_line):
+        issues.append("台词未用官方句式（角色说话：「…」）")
+    if any("固定机位与运镜冲突" in i for i in audit_video_prompt({"video_prompt": new})):
+        issues.append("固定机位与运镜描述互相矛盾")
+    return issues
+
+
+def refresh_prompt_audits(
+    shots: list[dict[str, Any]],
+    *,
+    style_context: str = "",
+    character_names: list[str] | tuple[str, ...] | None = None,
+    location_names: list[str] | tuple[str, ...] | None = None,
+    script: Any = None,
+) -> None:
+    """就地刷新一组镜头 dict 的 prompt_audit 字段（人工编辑 prompt 后调用）。
+
+    script 传入时自动取角色名/地点名：轴线检查只比对真实角色名，地点检查
+    核对锚与正文是否串场（2026-12-26 复盘：正则猜名把「焦外」「案后」当人）。
+    """
+    if script is not None:
+        character_names = [str(getattr(c, "name", "") or "") for c in (getattr(script, "characters", None) or [])]
+        location_names = [str(getattr(loc, "name", "") or "") for loc in (getattr(script, "locations", None) or [])]
     for shot in shots:
         if not isinstance(shot, dict):
             continue
-        shot["prompt_audit"] = audit_video_prompt(shot, style_context=style_context)
+        shot["prompt_audit"] = audit_video_prompt(
+            shot, style_context=style_context, location_names=location_names)
     # 跨镜检查：屏幕方位（轴线）是**镜与镜之间**的事，逐镜审计看不见。
-    for shot_id, issues in audit_screen_sides(shots).items():
+    for shot_id, issues in audit_screen_sides(shots, character_names=character_names).items():
         for shot in shots:
             if isinstance(shot, dict) and shot.get("id") == shot_id:
                 shot.setdefault("prompt_audit", [])
@@ -734,7 +919,8 @@ _NON_NAME_TOKENS = frozenset({
     "他们", "她们", "每个人", "所有人", "那侧", "这侧", "一侧", "那一侧",
     "这一侧", "左边", "右边", "左侧", "右侧", "半边", "角落", "前景", "背景",
     "墙", "墙边", "门口", "桌边", "路边", "台阶", "地上", "空中", "中轴", "中心",
-    "侧", "边", "方",
+    "侧", "边", "方", "焦外", "案后", "案前", "天光", "亮块", "暖色", "冷色",
+    "远处", "近处", "中央", "下方", "上方", "下方前景", "殿门", "殿外", "门外",
 })
 
 # 名字里出现这些字 → 不是人名（正则会把「外套站在」「他的手」这类也吞进来）。
@@ -744,7 +930,8 @@ _NAME_BLACKLIST_CHARS = ("在", "站", "位", "靠", "贴", "是", "的", "了",
 # 景别/比例词——它们常出现在「画面右侧三分之二」「中景」这类短语里，
 # 抽取名字时会被误当成角色（实测真实提示词里「三分之二」「中景」都进来过）。
 _NON_NAME_PATTERNS = ("之分", "分之", "景", "画面", "全身", "半身", "脸部", "眼睛", "手掌",
-                      "角", "边缘", "方向", "位置")
+                      "角", "边缘", "方向", "位置", "焦外", "天光", "亮块", "暖色", "冷色",
+                      "侧", "方向", "殿门", "门外", "殿外", "案后", "案前")
 
 
 def _normalize_name(token: str) -> str:
@@ -769,19 +956,33 @@ def _looks_like_name(token: str) -> bool:
     return not any(ch in token for ch in _NAME_BLACKLIST_CHARS)
 
 
-def extract_screen_sides(text: str) -> dict[str, set[str]]:
+def extract_screen_sides(
+    text: str,
+    *,
+    character_names: set[str] | list[str] | tuple[str, ...] | None = None,
+) -> dict[str, set[str]]:
     """从提示词正文里抽「谁在画面左/右」。
 
     返回 {角色名: {"左", "右"}}。抽不准就不抽——宁可漏报不误报。
+    传入 character_names（剧本真实角色名）时只认这些人：正则猜名会把
+    「画面右侧焦外」「画面左侧案后」里的非人称词当成角色（2026-12-26 实测）。
     """
     if not text:
         return {}
     out: dict[str, set[str]] = {}
+    known = (
+        {_normalize_name(str(n).strip()) for n in character_names if str(n).strip()}
+        if character_names is not None else None
+    )
 
     def _add(name: str, side: str) -> None:
-        if not _looks_like_name(name):
+        norm = _normalize_name(name)
+        if known is not None:
+            if norm not in known:
+                return
+        elif not _looks_like_name(name):
             return
-        out.setdefault(_normalize_name(name), set()).add(side)
+        out.setdefault(norm, set()).add(side)
 
     for m in _SIDE_AFTER_NAME_RE.finditer(text):
         _add(m.group(1), m.group(2))
@@ -790,11 +991,15 @@ def extract_screen_sides(text: str) -> dict[str, set[str]]:
     return out
 
 
-def audit_screen_sides(shots: list[dict[str, Any]]) -> dict[str, list[str]]:
+def audit_screen_sides(
+    shots: list[dict[str, Any]],
+    *,
+    character_names: set[str] | list[str] | tuple[str, ...] | None = None,
+) -> dict[str, list[str]]:
     """跨镜比对屏幕方位：同一场戏里同一角色出现在画面两侧 → 疑似越轴。
 
     返回 {shot_id: [告警]}。只在**两侧都抽到**时才报（单侧抽到说明解析不了，
-    不是矛盾）。
+    不是矛盾）。character_names 传入剧本角色名时只认真实角色。
     """
     by_scene: dict[str, list[tuple[dict[str, Any], dict[str, set[str]]]]] = {}
     for shot in shots:
@@ -804,7 +1009,9 @@ def audit_screen_sides(shots: list[dict[str, Any]]) -> dict[str, list[str]]:
         if not text:
             continue
         scene = str(shot.get("scene_id") or "")
-        by_scene.setdefault(scene, []).append((shot, extract_screen_sides(text)))
+        by_scene.setdefault(scene, []).append(
+            (shot, extract_screen_sides(text, character_names=character_names))
+        )
 
     issues: dict[str, list[str]] = {}
     for scene, items in by_scene.items():

@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import base64
+import json
 import logging
 import re
 import threading
@@ -29,9 +30,9 @@ from .. import memory
 from ..agent.tasks import SubAgentRunner
 from ..config import Settings
 from ..llm import LLM
-from ..skills import skill_index
+from ..skills import load_skill as _load_skill, skill_index
 from ..store import Store
-from .loop import AgentLoop, assistant_message, system_message, user_message
+from .loop import AgentLoop, _msg_chars, assistant_message, system_message, user_message
 from .tools import build_chat_tools as _assemble_tools
 from .tools.context import ADAPT_TYPE_LABELS as _ADAPT_TYPE_LABELS
 from .tools.context import Collector
@@ -332,7 +333,16 @@ _TOOL_ACTION_LABELS = {
     "submit_videos": "提交出片",
     "rerun_video": "重roll镜头", "finalize_film": "合成成片",
     "map_novel": "建立章节地图", "propose_arcs": "挑选改编段落",
+    "load_skill": "加载技能", "read_script": "读剧本/分镜",
+    "edit_shot_prompt": "改镜头提示词", "find_prompt_divergence": "查台词分叉",
+    "repair_prompt_dialogue": "修复台词", "replace_in_prompts": "替换提示词文字",
+    "search_history": "查历史", "remember": "记记忆", "recall": "查记忆",
 }
+
+#: 跨轮轨迹摘要在历史里的上限（2026-12-26 从 8 放宽到 24：一轮最多 32 步，
+#: 8 条会把大半动作丢掉，下一轮模型不知道上一轮做过什么）。
+_TRAJECTORY_MAX_PARTS = 24
+_TRAJECTORY_SUMMARY_LIMIT = 120
 
 
 def _trajectory_note(events: list[dict[str, Any]]) -> str:
@@ -345,8 +355,9 @@ def _trajectory_note(events: list[dict[str, Any]]) -> str:
             continue
         label = _TOOL_ACTION_LABELS.get(name, name)
         if ev.get("type") == "tool_result":
-            summary = _short(ev.get("summary") or "", 80)
-            parts.append(f"{label}：{summary}" if summary else label)
+            summary = _short(ev.get("summary") or "", _TRAJECTORY_SUMMARY_LIMIT)
+            failed = "（失败）" if ev.get("failed") else ""
+            parts.append(f"{label}{failed}：{summary}" if summary else label)
         elif ev.get("type") == "tool_call" and name not in result_names:
             parts.append(f"{label}（未返回）")
     if not parts:
@@ -355,10 +366,72 @@ def _trajectory_note(events: list[dict[str, Any]]) -> str:
     for part in parts:
         if part not in deduped:
             deduped.append(part)
-    return "［本轮动作］" + "；".join(deduped[:8])
+    return "［本轮动作］" + "；".join(deduped[:_TRAJECTORY_MAX_PARTS])
 
 
 # ---------- 对话服务 ----------
+
+
+def _restored_loaded_skills(recent: list[Any]) -> list[str]:
+    """从最近历史的事件轨迹里恢复本对话已加载过的技能名（按加载顺序）。
+
+    技能加载状态以前只活在单轮 collector 里：每开一轮（包括用户说「继续」）
+    自动清零，模型每轮都要重新 load_skill，甚至先撞一次「尚未加载技能」再补。
+    这里从落库事件里把成功加载过的技能捞回来，下一轮直接恢复。
+    """
+    skills: list[str] = []
+    for m in recent or []:
+        events = getattr(m, "events", None) or []
+        pending: list[str] = []
+        for ev in events:
+            if not isinstance(ev, dict):
+                continue
+            if ev.get("type") == "tool_call" and ev.get("name") == "load_skill":
+                try:
+                    args = json.loads(ev.get("args") or "{}")
+                except Exception:  # noqa: BLE001
+                    args = {}
+                name = str(args.get("name") or "").strip() if isinstance(args, dict) else ""
+                if name:
+                    pending.append(name)
+            elif ev.get("type") == "tool_result" and ev.get("name") == "load_skill":
+                if pending:
+                    name = pending.pop(0)
+                    if not ev.get("failed") and name not in skills:
+                        skills.append(name)
+    return skills
+
+
+#: 跨轮恢复技能时最多注入的正文总量（避免一次对话加载太多技能把上下文撑满）。
+_RESTORED_SKILL_CHAR_BUDGET = 24_000
+
+
+def _restored_skill_context(names: list[str]) -> tuple[list[str], str]:
+    """把上轮已加载技能的正文重新注入系统提示；返回 (真正恢复的技能名, 提示块)。
+
+    只恢复仍存在的技能；超出字符预算的技能不恢复（也不放进 loaded_skills，
+    避免只开了工具却没给细则）。
+    """
+    restored: list[str] = []
+    blocks: list[str] = []
+    used = 0
+    for name in names:
+        try:
+            body = str(_load_skill(name).body or "").strip()
+        except Exception:  # noqa: BLE001
+            continue
+        if not body or used + len(body) > _RESTORED_SKILL_CHAR_BUDGET:
+            continue
+        used += len(body)
+        restored.append(name)
+        blocks.append(f"### 已加载技能：{name}\n{body}")
+    if not blocks:
+        return [], ""
+    note = (
+        "[本对话此前已加载的技能（细则沿用，不必再调 load_skill）]\n"
+        + "\n\n".join(blocks)
+    )
+    return restored, note
 
 
 def _prepare_turn(
@@ -372,27 +445,46 @@ def _prepare_turn(
     上下文组成：系统提示 + 项目概况 + 用户记忆 + [历史滚动摘要] + 最近消息 + 本轮输入。
     长对话由 memory.compress_history_if_needed 压缩旧消息，掐头不再丢事实。
     本轮带图时用户消息构造为多模态内容块（text + image_url）。
+    上一轮已加载的技能会恢复进上下文（技能跨轮常驻，见 _restored_loaded_skills）。
 
     消息是 OpenAI 兼容的 dict（见 chat/loop.py），不再用 LangChain 消息类型。
     """
-    collector: _Collector = {"project_id": project_id, "payloads": []}
     thread = conversation_id or GLOBAL_THREAD
+    note = _current_project_note(store, project_id)
+    memory_note = memory.format_memory_note(store, project_id=project_id, conversation_id=thread)
+    summary, recent = memory.compress_history_if_needed(store, llm, thread)
+    restored_skills, restored_note = _restored_skill_context(_restored_loaded_skills(recent))
+    collector: _Collector = {
+        "project_id": project_id,
+        "payloads": [],
+        "loaded_skills": list(restored_skills),
+    }
     collector["conversation_id"] = thread if conversation_id else None
     loop = build_agent_loop(
         store, llm, collector, runner=runner,
         has_images=bool(images), project_id=project_id,
     )
-    note = _current_project_note(store, project_id)
-    memory_note = memory.format_memory_note(store, project_id=project_id, conversation_id=thread)
-    summary, recent = memory.compress_history_if_needed(store, llm, thread)
     history = _history_messages(store, thread, messages=recent)
     if summary:
         history = [system_message(f"[此前对话摘要]\n{summary}")] + history
+    base_system = system_prompt()
+    if restored_note:
+        base_system = f"{base_system}\n\n{restored_note}"
+    user_turn = user_message(_user_turn_content(message, images, refs))
     messages: list[dict[str, Any]] = [
-        system_message(system_prompt() + "\n" + note + memory_note),
+        system_message(base_system + "\n" + note + memory_note),
         *history,
-        user_message(_user_turn_content(message, images, refs)),
+        user_turn,
     ]
+    # 内部观测（只进日志，前端不暴露）：按分区记字数，便于调预算与定位上下文膨胀。
+    log.info(
+        "本轮上下文 conversation=%s 总计=%d 字（系统提示=%d 项目概况=%d 记忆目录=%d "
+        "摘要=%d 历史=%d 本轮输入=%d）",
+        thread,
+        sum(_msg_chars(m) for m in messages),
+        len(base_system), len(note), len(memory_note), len(summary),
+        sum(_msg_chars(m) for m in history), _msg_chars(user_turn),
+    )
     return collector, loop, messages
 
 
@@ -743,6 +835,7 @@ def _handle_resume(
             instruction=run.user_prompt,
             feedback=feedback,
             patch_count=len(run.patch) if action == "accept" else 0,
+            source_ref={"agent_run_id": run.id, "action": action},
         )
     reply, payloads = _resume_reply(store, result)
     return {"reply": reply, "payloads": payloads, "result": result}
@@ -799,14 +892,7 @@ def _handle_approval(
     # 不留 pending 挡后面的新请求——旧卡片本来就代表旧方案。
     store.resolve_pending_approval(approval.id, "confirmed" if result["ok"] else "cancelled")
     if result["ok"]:
-        try:
-            store.add_memory(
-                kind="decision", scope="project", project_id=approval.project_id,
-                content=f"批准了 {result['approved_count']} 个镜头的提示词——可以出片。",
-                source="auto",
-            )
-        except Exception as e:  # noqa: BLE001  记忆是副产品，不挡主流程
-            log.warning("批准决定落记忆失败（不阻断）：%s", e)
+        # 例行批准是可由批准/版本表推导的操作状态，不再自动写长期记忆（降噪，D-118）。
         payloads = [{
             "type": "version_applied", "version_id": result["version_id"],
             "fallback": False, "validation_issues": [],
@@ -869,7 +955,7 @@ def _handle_choice_confirm(
         store.add_memory(
             kind="decision", scope="project", project_id=choice.project_id,
             content=f"确认卡拍板：{summary}" + (f"（补充：{note}）" if note else ""),
-            source="auto",
+            source="auto", source_ref={"choice_id": choice.id},
         )
     except Exception as e:  # noqa: BLE001  记忆是副产品，不挡主流程
         log.warning("确认卡选择落记忆失败（不阻断）：%s", e)

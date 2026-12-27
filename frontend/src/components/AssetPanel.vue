@@ -1,5 +1,6 @@
 <template>
   <div class="asset-panel">
+    <input ref="refAudioInput" type="file" accept="audio/*" hidden @change="onRefAudioChosen" />
     <!-- 新建作品 -->
     <div v-if="section === 'all'" class="panel-section">
       <button class="new-task" @click="store.showNewProject = true">
@@ -229,6 +230,13 @@
                   <button
                     class="voice-act"
                     type="button"
+                    title="上传一段音频作为这个角色的参考音色（出片时发给视频模型）"
+                    :disabled="refAudioBusy === c.char_id"
+                    @click.stop="pickRefAudio(c)"
+                  >{{ refAudioBusy === c.char_id ? '…' : '参考音频' }}</button>
+                  <button
+                    class="voice-act"
+                    type="button"
                     title="用一段样本音频克隆这个角色的专属音色"
                     :disabled="cloningVoice === c.char_id"
                     @click.stop="openVoiceClone(c)"
@@ -247,6 +255,11 @@
                       >{{ v.label }}<span class="vp-gender">{{ genderZh(v.gender) }}</span></button>
                     </div>
                   </Transition>
+                </div>
+                <div v-if="c.reference_audio" class="ref-audio-line">
+                  <span>参考音频：{{ c.reference_audio.name || '已设置' }}</span>
+                  <button type="button" :disabled="!c.reference_audio.url" @click.stop="playRefAudio(c)">试听</button>
+                  <button type="button" @click.stop="clearRefAudio(c)">清除</button>
                 </div>
                 <p v-if="c.appearance" class="asset-desc" :title="c.appearance">{{ c.appearance }}</p>
                 <!-- 用户写的画面要求：会拼进这个角色的定妆照 prompt -->
@@ -577,7 +590,7 @@ const ASSET_KIND_ZH = { video: '视频', image: '图片', audio: '音频' }
 const kindZh = (k) => ASSET_KIND_ZH[k] || '素材'
 const SOURCE_ZH = {
   upload: '手动导入', finalize: '流水线产出', url: '外部链接',
-  shot: '逐镜生成', blockout: '白模渲染',
+  shot: '逐镜生成', blockout: '白模渲染', generation: '生成图片',
 }
 const sourceZh = (s) => SOURCE_ZH[s] || ''
 
@@ -760,6 +773,55 @@ async function previewVoice(c) {
     notify('试听失败：' + (e.detail || e.message))
   } finally {
     previewing.value = ''
+  }
+}
+
+// ---- 参考音频（D-121）：用户上传一段自己的录音作为角色参考音色 ----
+const refAudioInput = ref(null)
+const refAudioTarget = ref(null)
+const refAudioBusy = ref('')
+function pickRefAudio(c) {
+  refAudioTarget.value = c
+  if (refAudioInput.value) refAudioInput.value.value = ''
+  refAudioInput.value?.click()
+}
+function playRefAudio(c) {
+  const url = c.reference_audio?.url
+  if (!url) return
+  store.assetPreview = {
+    id: c.reference_audio?.asset_id || '', name: c.reference_audio?.name || '参考音频',
+    kind: 'audio', audio: url, image: '', video: '',
+  }
+}
+async function onRefAudioChosen(e) {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  const c = refAudioTarget.value
+  if (!file || !c || !store.pid) return
+  refAudioBusy.value = c.char_id
+  try {
+    const uploaded = await uploadAsset(store.pid, file)
+    await api(`/projects/${store.pid}/library`, 'PATCH', {
+      characters: { [c.name]: { reference_audio: uploaded.id } },
+    })
+    notify(`已把「${c.name}」的参考音频设为「${uploaded.name || file.name}」`, 'ok')
+    await loadLibrary()
+  } catch (err) {
+    notify('设置参考音频失败：' + (err.detail || err.message), 'error')
+  } finally {
+    refAudioBusy.value = ''
+    refAudioTarget.value = null
+  }
+}
+async function clearRefAudio(c) {
+  try {
+    await api(`/projects/${store.pid}/library`, 'PATCH', {
+      characters: { [c.name]: { reference_audio: '' } },
+    })
+    notify(`已清除「${c.name}」的参考音频`, 'ok')
+    await loadLibrary()
+  } catch (e) {
+    notify('清除参考音频失败：' + (e.detail || e.message), 'error')
   }
 }
 
@@ -1214,4 +1276,14 @@ watch(scope, (sc) => { if (sc === 'all') loadAllLibrary() })
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .cast-target { width: 110px; flex: none; font-size: 11.5px; }
+.ref-audio-line {
+  display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  margin-top: 5px; font-size: 11px; color: var(--muted);
+}
+.ref-audio-line span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ref-audio-line button {
+  border: none; background: transparent; color: var(--accent);
+  font-size: 11px; cursor: pointer; padding: 0 3px;
+}
+.ref-audio-line button:disabled { opacity: .45; cursor: default; }
 </style>

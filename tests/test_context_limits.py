@@ -32,6 +32,51 @@ def test_small_context_provider_error_is_explained_without_retry():
     assert result.truncated and "模型" in result.text and "分段" in result.text
 
 
+def test_compress_trigger_reasons_cover_partial_count_char():
+    from app.memory import (
+        COMPRESS_CHAR_TRIGGER, COMPRESS_TRIGGER, _compress_trigger_reasons,
+    )
+
+    pending = [SimpleNamespace(id=str(i), role="user", content="x") for i in range(COMPRESS_TRIGGER)]
+    assert _compress_trigger_reasons(pending, 0, {}) == ["count"]
+    assert _compress_trigger_reasons(pending[:1], COMPRESS_CHAR_TRIGGER, {}) == ["char"]
+    assert _compress_trigger_reasons(pending[:1], 0, {"id": "x"}) == ["partial"]
+    assert _compress_trigger_reasons(pending, COMPRESS_CHAR_TRIGGER, {}) == ["count", "char"]
+    assert _compress_trigger_reasons([], 0, {}) == []
+
+
+def test_compress_triggers_on_char_waterline_before_message_count(store, caplog):
+    """待压缩段只有 2 条（< COMPRESS_TRIGGER），但字符合计超一档摘要预算时也应提前压一档。"""
+    import logging
+
+    from app.memory import RECENT_KEEP, SUMMARY_INPUT_CHAR_LIMIT, compress_history_if_needed
+
+    conv = store.create_conversation(project_id=None, title="几条超长消息")
+    half = SUMMARY_INPUT_CHAR_LIMIT // 2 + 100
+    first = store.save_chat_message(
+        thread_id=conv.id, role="user", content="甲" * half, payload=[], events=[])
+    store.save_chat_message(
+        thread_id=conv.id, role="user", content="乙" * half, payload=[], events=[])
+    for i in range(RECENT_KEEP):
+        store.save_chat_message(
+            thread_id=conv.id, role="user", content=f"近期{i}", payload=[], events=[])
+    requests = []
+    class SummaryModel:
+        def invoke(self, request):
+            requests.append(request[1]["content"])
+            return SimpleNamespace(content="事实清单")
+    llm = SimpleNamespace(available=True, chat=lambda: SummaryModel())
+    with caplog.at_level(logging.INFO):
+        summary, remaining = compress_history_if_needed(store, llm, conv.id)
+    assert summary == "事实清单" and len(requests) == 1
+    assert store.get_conversation(conv.id).summary.get("covered_until_id") == first.id
+    # 一轮只压一档：第二条长消息仍在返回窗口，留给下一轮摘要
+    assert len(remaining) == RECENT_KEEP + 1
+    trigger_log = next(r.getMessage() for r in caplog.records if "会话摘要触发" in r.getMessage())
+    assert "trigger=char" in trigger_log
+    assert "pending=2条/" in trigger_log and "batch=1条/" in trigger_log and "remaining=1条" in trigger_log
+
+
 def test_summary_batches_preserve_uncovered_messages():
     messages = [SimpleNamespace(id=str(i), role="user", content="文" * 400) for i in range(80)]
     class Store:
@@ -202,6 +247,29 @@ def test_budget_drop_notifies_user_and_model():
     result = AgentLoop(SimpleNamespace(available=True, chat=lambda: model), []).run(messages)
     assert "部分较早消息未送给我" in result.text and result.text.endswith("ok")
     assert any("上下文不完整" in str(message.content) for message in model.messages)
+
+
+def test_turn_tool_results_are_folded_before_aborting():
+    """本轮工具结果太大时折叠旧结果，而不是因为步数变多就整轮中止。"""
+    from app.chat.loop import _fold_turn_tool_results
+
+    messages = [
+        user_message("hi"),
+        {"role": "tool", "tool_call_id": "c1", "name": "read_script", "content": "甲" * 6000},
+        {"role": "tool", "tool_call_id": "c2", "name": "read_script", "content": "乙" * 6000},
+    ]
+    # 构造到超过 80% 预算：加入足够多的工具结果
+    for i in range(16):
+        messages.append({
+            "role": "tool", "tool_call_id": f"x{i}", "name": "read_script",
+            "content": "丙" * 6000,
+        })
+    folded = _fold_turn_tool_results(messages, keep_from=1)
+    assert folded > 0
+    assert "已折叠" in messages[1]["content"]
+    assert len(messages[1]["content"]) < 1000
+    # 最后一条（最新结果）保留原样
+    assert messages[-1]["content"] == "丙" * 6000
 
 
 def test_existing_database_gets_history_order_index(tmp_path):

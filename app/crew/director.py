@@ -28,7 +28,7 @@ from ..domain import (
 from ..llm import LLM
 from ..skills import render_skill
 from .base import CrewAgent, CrewTaskResult
-from .dramaturgy import SHOT_FUNCTIONS, audit_breakdowns
+from .dramaturgy import SHOT_FUNCTIONS, audit_breakdowns, three_details
 
 log = logging.getLogger(__name__)
 
@@ -288,6 +288,164 @@ def enforce_motion_ratio(
     return breakdowns, notes
 
 
+def enforce_shot_type_mix(
+    breakdowns: list[SceneBreakdown],
+) -> tuple[list[SceneBreakdown], list[str]]:
+    """确定性景别闸门：特写占比 ≤40%，且全片至少有一个 wide。
+
+    回喂三轮模型仍会躺在「特写安全区」（2026-12-26 eval 实测 DIR-10 4 条、
+    DIR-12 2 条）；与 enforce_motion_ratio 同款纪律——批评不听就代码兜底：
+      · 超出的特写按「情绪镜头优先保留，其余改 medium」降档；
+      · 全片没有 wide 时，把首个非对白镜头改成 wide 交代空间。
+    """
+    notes: list[str] = []
+    all_shots = [s for bd in breakdowns for s in bd.shots]
+    n_all = len(all_shots)
+    if n_all < 6:
+        return breakdowns, notes
+    closes = [s for s in all_shots if s.shot_type in ("close_up", "extreme_close_up")]
+    allowed = int(n_all * 0.4)
+    if len(closes) > allowed:
+        # 情绪顶点/有台词的特写优先保留，其余先降 medium
+        ranked = sorted(
+            closes,
+            key=lambda s: (str(s.function or "") == "emotion",
+                           bool((s.dialogue_ref or "").strip()), -int(s.order or 0)),
+            reverse=True,
+        )
+        keep = {id(s) for s in ranked[:allowed]}
+        converted = 0
+        for s in closes:
+            if id(s) not in keep:
+                s.shot_type = "medium"
+                converted += 1
+        if converted:
+            notes.append(
+                f"闸门：特写占比 {len(closes)}/{n_all} 超标，{converted} 个非情绪特写已降为 medium")
+    has_wide = any(s.shot_type in ("wide", "extreme_wide") for s in all_shots)
+    if not has_wide:
+        ordered = sorted(all_shots, key=lambda s: int(s.order or 0))
+        target = next((s for s in ordered if not (s.dialogue_ref or "").strip()), ordered[0])
+        target.shot_type = "wide"
+        notes.append(f"闸门：全片无 wide，已将 {target.id} 改为 wide 交代空间")
+    return breakdowns, notes
+
+
+def _default_lighting(scene: Any) -> str:
+    """细节闸门的环境压力兜底句：按场景时间/内外景给一条可渲染的主光。
+
+    句子里**不写具体光源词**（日光/灯光/窗/烛…）——分镜 lighting 与风格指南
+    的光源词由 LNG-04 比对，兜底句写死「日光」会在风格指南是台灯/天光时
+    反造出新的冲突告警（2026-12-26 第二轮 eval 实测）。
+    """
+    time_text = str(getattr(scene, "time", "") or "")
+    ie_text = f"{getattr(scene, 'interior_exterior', '') or ''} {getattr(scene, 'title', '') or ''}"
+    if any(k in time_text for k in ("夜", "晚", "黄昏", "傍晚")):
+        return "低照度冷色环境光从侧上方照下，人物一侧脸沉在阴影里，暗部保留微弱反光"
+    if "外" in ie_text:
+        return "主光从侧上方照下，人物受光面与阴影面分明，地面有清晰投影"
+    return "主光从侧上方斜打下来，人物一侧脸在阴影里，背景暗部保留轮廓光"
+
+
+def _default_motif(scene: Any) -> str:
+    ie_text = f"{getattr(scene, 'interior_exterior', '') or ''} {getattr(scene, 'title', '') or ''}"
+    if "外" in ie_text:
+        return "远处风声掠过，衣角与尘烟微微颤动"
+    return "室内低频嗡鸣，烛火与衣料轻响"
+
+
+def enforce_detail_floor(
+    breakdowns: list[SceneBreakdown], script: Script | None = None,
+) -> tuple[list[SceneBreakdown], list[str]]:
+    """确定性细节闸门：保证每镜至少两类物理细节 + 非空 final_frame。
+
+    2026-12-26 eval 实测剩余 critical 里 25 条是 DIR-01（缺终帧 / 只有身体微
+    动作一类细节）——模型回喂三轮仍不补。这里按三细节口径兜底：缺环境压
+    力补一条按场景时间/内外景推导的主光；缺声音/视觉母题补一条环境声锚；
+    final_frame 为空用动作末态兜底。不覆盖模型已写的内容。
+    """
+    notes: list[str] = []
+    scene_of = {sc.id: sc for sc in (script.scenes if script else [])}
+    filled_final = filled_light = filled_motif = 0
+    for bd in breakdowns:
+        scene = scene_of.get(bd.scene_id)
+        for s in bd.shots:
+            if not str(s.final_frame or "").strip():
+                s.final_frame = str(s.action or s.subject or "画面定格在主要动作结束时").strip()
+                filled_final += 1
+            count, missing = three_details(
+                action=s.action, lighting=s.lighting or "",
+                background_action=s.background_action or "",
+            )
+            if count >= 2:
+                continue
+            if "环境压力" in missing:
+                if not str(s.lighting or "").strip():
+                    s.lighting = _default_lighting(scene)
+                    filled_light += 1
+            if "声音锚点/视觉母题" in missing:
+                motif = _default_motif(scene)
+                existing = str(s.background_action or "").strip().rstrip("。；; ")
+                s.background_action = f"{existing}；{motif}" if existing else motif
+                filled_motif += 1
+    if filled_final:
+        notes.append(f"闸门：{filled_final} 个镜头补写 final_frame 兜底")
+    if filled_light or filled_motif:
+        notes.append(
+            f"闸门：{filled_light} 个镜头补环境压力（主光）、{filled_motif} 个镜头补声音/视觉母题")
+    return breakdowns, notes
+
+
+def enforce_action_floor(
+    breakdowns: list[SceneBreakdown],
+) -> tuple[list[SceneBreakdown], list[str]]:
+    """确定性动作厚度闸门：过薄动作镜头（≤2 短语且无位移）不超过 30%。
+
+    2026-12-26 eval DIR-13：3/9 镜是只写微动作的空转镜。超出阈值的按「非
+    特写优先」补一句位移级动作，让镜头有起有落（不让静态机位循环微动作）。
+    """
+    notes: list[str] = []
+    all_shots = [s for bd in breakdowns for s in bd.shots]
+    n_all = len(all_shots)
+    if n_all < 6:
+        return breakdowns, notes
+    thin = [
+        s for s in all_shots
+        if count_action_phrases(s.action) <= 2 and not _MOVEMENT_RE.search(s.action or "")
+    ]
+    need = len(thin) - int(n_all * 0.3)
+    if need <= 0:
+        return breakdowns, notes
+    thin.sort(key=lambda s: (s.shot_type in ("close_up", "extreme_close_up"), int(s.order or 0)))
+    for s in thin[:need]:
+        base = str(s.action or "").strip().rstrip("。")
+        s.action = f"{base}，随即转身迈出半步" if base else "转身迈出半步，停住"
+    notes.append(f"闸门：{need} 个过薄动作镜头已补位移动作（转身迈步）")
+    return breakdowns, notes
+
+
+def enforce_min_shot_duration(breakdowns: list[SceneBreakdown]) -> tuple[list[SceneBreakdown], list[str]]:
+    """确定性时长地板：未分组单镜至少 SOFT_SHOT_SEC（4 秒）。
+
+    2026-12-26 在线 eval 第二轮 DIR-03 14 条：模型反复给出 3 秒单镜，
+    `_validate_continuity` 回喂三轮仍不抬；组内机位有组总时长兜底，单镜
+    低于厂商 4 秒下限会被忽略/失败。与 enforce_duration_budget 的前置步骤，
+    抬完后再由预算闸门按全片目标压长镜，保证总时长仍收敛。
+    """
+    notes: list[str] = []
+    raised = 0
+    for bd in breakdowns:
+        for s in bd.shots:
+            if s.group_id:
+                continue
+            if s.duration_sec < SOFT_SHOT_SEC:
+                s.duration_sec = SOFT_SHOT_SEC
+                raised += 1
+    if raised:
+        notes.append(f"闸门：{raised} 个未分组短镜头已抬到 {SOFT_SHOT_SEC:.0f} 秒")
+    return breakdowns, notes
+
+
 def dialogue_map_for(script: Any, breakdowns: list[SceneBreakdown]) -> dict[str, list]:
     """全局「镜头 → 它该念的台词」映射。
 
@@ -368,7 +526,7 @@ def repair_dialogue_claims(script: Any, breakdowns: list[SceneBreakdown]) -> int
                 # 沉默，声音走画外——不写成「开口」，避免模型配口型。
                 subject = f"{name or '角色'}内心独白"
                 action = f"{name or '角色'}沉默着，目光落在远处，嘴唇闭合"
-                duration = max(3.0, min(MAX_GENERATABLE_SEC, dialogue_need_sec([beat])))
+                duration = max(SOFT_SHOT_SEC, min(MAX_GENERATABLE_SEC, dialogue_need_sec([beat])))
                 cut_reason = "补录内心独白：原分镜没有空闲镜头"
                 function, shot_type = "emotion", "close_up"
             else:
@@ -893,8 +1051,10 @@ _HARD_CUT_RE = re.compile(r"硬切|转场|闪回|插叙|hard\s*cut|flashback|mat
 # 《替身v2》实测每镜平均 7.4 个逗号短语（≈8 个动作）挤在 4–6 秒里，
 # 人物被挤出画外、动作根本没发生（004_017 只剩半张脸）。
 MAX_PHRASES_PER_BEAT = 3
-# 超过这个短语数就是「动作链过长」，由代码拆成相邻分镜（打回重写太贵）
-MAX_PHRASES_BEFORE_SPLIT = 5
+# 超过这个短语数就是「动作链过长」，由代码拆成相邻分镜（打回重写太贵）。
+# 2026-12-26 从 5 收紧到 4：实测 4 秒 5 短语（冲→跃→扫→断→倒）仍被放过，
+# 模型演不完；5 短语起直接拆成 2 段同组兄弟（各 2s，片长与花费不变）。
+MAX_PHRASES_BEFORE_SPLIT = 4
 # 拆出来的每个分镜的时长地板（秒，2026-11-20 真实数据回测定标）：
 # 4-5 秒镜切 3 段 = 1.3-1.67 秒分镜，既演不成一件事、合计又 <4 秒
 # 凑不成一次生成（auto_group 拒组 → 碎成撞厂商下限的孤儿单镜）。
@@ -1271,13 +1431,21 @@ class DirectorAgent(CrewAgent):
                 # 校验通过也要过确定性闸门：闸门按「目标」而不是「上限」收——
                 # 多出来的秒数就是多出来的成本与拖沓。
                 report("时长与运镜校准")
+                _, min_notes = enforce_min_shot_duration(breakdowns)
                 gated, notes = enforce_duration_budget(
                     breakdowns, band_target,
                     shots_dialogue=dialogue_map_for(script, breakdowns),
                     scene_weights=scene_targets, max_sec=band_hi,
                 )
+                notes = min_notes + notes
                 gated, motion_notes = enforce_motion_ratio(gated)
                 notes.extend(motion_notes)
+                gated, type_notes = enforce_shot_type_mix(gated)
+                notes.extend(type_notes)
+                gated, action_notes = enforce_action_floor(gated)
+                notes.extend(action_notes)
+                gated, detail_notes = enforce_detail_floor(gated, script)
+                notes.extend(detail_notes)
                 # 闸门可能把漏认领的台词镜删掉；删完再补一次，保证每句都有镜头。
                 patched = repair_dialogue_claims(script, gated)
                 if patched:
@@ -1300,14 +1468,22 @@ class DirectorAgent(CrewAgent):
 
         # 迭代用完仍不合格：批评可以不理，预算不能不理——钱是硬约束。
         report("连续性校验仍有遗留，做预算与运镜兜底")
+        _, min_notes = enforce_min_shot_duration(last)
         gated, notes = enforce_duration_budget(
             last, band_target,
             shots_dialogue=dialogue_map_for(script, last),
             scene_weights=scene_targets, max_sec=band_hi,
         )
+        notes = min_notes + notes
         # 运镜是导演语言不是可选项：批评回喂不理的，代码兜底（5.44 同款纪律）。
         gated, motion_notes = enforce_motion_ratio(gated)
         notes.extend(motion_notes)
+        gated, type_notes = enforce_shot_type_mix(gated)
+        notes.extend(type_notes)
+        gated, action_notes = enforce_action_floor(gated)
+        notes.extend(action_notes)
+        gated, detail_notes = enforce_detail_floor(gated, script)
+        notes.extend(detail_notes)
         patched = repair_dialogue_claims(script, gated)
         if patched:
             notes.append(f"闸门后补录/修复 {patched} 处台词认领")

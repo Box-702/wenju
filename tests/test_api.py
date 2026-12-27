@@ -353,11 +353,15 @@ def test_choice_confirmation_schedules_agent_continuation(client, store, sample_
         project_id=pid, conversation_id=conv.id, title="改编方向", questions=questions,
     )
     submitted = []
+    resumed = []
 
     class FakeQueue:
         def submit(self, turn, **_kwargs):
             submitted.append(turn)
             return {"id": turn.id}
+
+        def resume(self, thread):
+            resumed.append(thread)
 
     monkeypatch.setattr(api_mod.deps, "chat_turn_queue", lambda: FakeQueue())
     meta = {
@@ -376,6 +380,7 @@ def test_choice_confirmation_schedules_agent_continuation(client, store, sample_
     assert turn.thread == conv.id and turn.conversation_id == conv.id
     assert turn.project_id == pid
     assert "确认卡" in turn.message and "继续" in turn.message
+    assert resumed == [conv.id], "拍板后要放行因等卡停在队列里的消息"
 
     again = client.post("/api/chat", json=body)
     assert again.status_code == 200

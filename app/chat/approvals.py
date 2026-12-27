@@ -102,7 +102,10 @@ def apply_approval(store: Store, project_id: str, version_id: str, shot_ids: lis
     # style_guide 是 dict property——原工具里的 `.camera_style` 属性访问在
     # 非空时其实会 AttributeError（隐藏炸点），这里顺手改成安全的 get 取法。
     style_context = str((version.style_guide or {}).get("camera_style") or "")
-    refresh_prompt_audits(shots, style_context=style_context)
+    project = store.get_project(project_id)
+    sv = store.latest_version(project) if project is not None else None
+    refresh_prompt_audits(shots, style_context=style_context,
+                          script=sv.script if sv is not None else None)
     new_version = store.create_video_version(
         project_id=project_id, shots=shots,
         style_guide=version.style_guide,

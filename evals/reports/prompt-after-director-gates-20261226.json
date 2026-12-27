@@ -1,0 +1,594 @@
+{
+  "meta": {
+    "generated_at": "2026-12-26T13:23:03+00:00",
+    "git_sha": "92fde53",
+    "git_dirty": true,
+    "case_set_sha": "abcb8dd42d1f",
+    "rubric_sha": "30aa91c2d6ce",
+    "kind": "prompt"
+  },
+  "provider": "minimax",
+  "model": "deepseek-flash",
+  "cases": 11,
+  "critical_total": 0,
+  "warn_total": 65,
+  "blocked_total": 0,
+  "failed_total": 0,
+  "judge_average": null,
+  "passed": true,
+  "by_rule": {
+    "LNG-04": 43,
+    "DIR-03": 14,
+    "DIR-09": 4,
+    "DPT-06": 2,
+    "DIR-14": 1,
+    "DPT-15": 1
+  },
+  "avg_dims": {},
+  "results": [
+    {
+      "case": "single_pressure",
+      "name": "单人压迫戏",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 13,
+      "critical": 0,
+      "warn": 16,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_000",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_005",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-09",
+          "severity": "warn",
+          "where": "scene_001",
+          "message": "这场戏切了 13 镜，过碎（切碎 = 不连贯 + 更贵），建议合并"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_000",
+          "message": "分镜光线的光源和风格指南冲突（分镜「灯管、路灯」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_001",
+          "message": "分镜光线的光源和风格指南冲突（分镜「灯管、路灯」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_002",
+          "message": "分镜光线的光源和风格指南冲突（分镜「灯管、路灯」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_003",
+          "message": "分镜光线的光源和风格指南冲突（分镜「灯管」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_004",
+          "message": "分镜光线的光源和风格指南冲突（分镜「灯管」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_005",
+          "message": "分镜光线的光源和风格指南冲突（分镜「灯管」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_006",
+          "message": "分镜光线的光源和风格指南冲突（分镜「灯管」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_007",
+          "message": "分镜光线的光源和风格指南冲突（分镜「灯管」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_008",
+          "message": "分镜光线的光源和风格指南冲突（分镜「灯管」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_009",
+          "message": "分镜光线的光源和风格指南冲突（分镜「灯管」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_010",
+          "message": "分镜光线的光源和风格指南冲突（分镜「灯管」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_011",
+          "message": "分镜光线的光源和风格指南冲突（分镜「灯管、路灯」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_012",
+          "message": "分镜光线的光源和风格指南冲突（分镜「灯管、路灯」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "dialogue_tension",
+      "name": "对峙对话戏",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 10,
+      "critical": 0,
+      "warn": 11,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DPT-06",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_001",
+          "message": "疑似一镜多运镜（后拉、拉远）：一镜只保留一种主要运动"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_000",
+          "message": "分镜光线的光源和风格指南冲突（分镜「吊灯」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_001",
+          "message": "分镜光线的光源和风格指南冲突（分镜「吊灯」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_002",
+          "message": "分镜光线的光源和风格指南冲突（分镜「吊灯」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_003",
+          "message": "分镜光线的光源和风格指南冲突（分镜「吊灯」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_004",
+          "message": "分镜光线的光源和风格指南冲突（分镜「吊灯」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_005",
+          "message": "分镜光线的光源和风格指南冲突（分镜「吊灯」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_006",
+          "message": "分镜光线的光源和风格指南冲突（分镜「吊灯」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_007",
+          "message": "分镜光线的光源和风格指南冲突（分镜「吊灯」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_008",
+          "message": "分镜光线的光源和风格指南冲突（分镜「吊灯」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_009",
+          "message": "分镜光线的光源和风格指南冲突（分镜「吊灯」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "contact_action",
+      "name": "接触动作戏",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 11,
+      "critical": 0,
+      "warn": 4,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_004",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_008",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_009",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DPT-06",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_000",
+          "message": "疑似一镜多运镜（跟拍、跟随）：一镜只保留一种主要运动"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "crowd_background",
+      "name": "公共场合群戏",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 5,
+      "critical": 0,
+      "warn": 1,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_002",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "two_scenes_chain",
+      "name": "两场戏 + 接力",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 10,
+      "critical": 0,
+      "warn": 0,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [],
+      "judge": []
+    },
+    {
+      "case": "emotion_flip",
+      "name": "情绪骤变",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "首次出现 critical，复跑后消失（判为抖动，不计入失败）",
+      "shots": 14,
+      "critical": 0,
+      "warn": 13,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_001",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-09",
+          "severity": "warn",
+          "where": "scene_001",
+          "message": "这场戏切了 14 镜，过碎（切碎 = 不连贯 + 更贵），建议合并"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_000",
+          "message": "分镜光线的光源和风格指南冲突（分镜「日光」，风格指南「台灯、天光」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_002",
+          "message": "分镜光线的光源和风格指南冲突（分镜「日光」，风格指南「台灯、天光」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_003",
+          "message": "分镜光线的光源和风格指南冲突（分镜「日光」，风格指南「台灯、天光」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_004",
+          "message": "分镜光线的光源和风格指南冲突（分镜「日光」，风格指南「台灯、天光」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_006",
+          "message": "分镜光线的光源和风格指南冲突（分镜「日光」，风格指南「台灯、天光」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_007",
+          "message": "分镜光线的光源和风格指南冲突（分镜「日光」，风格指南「台灯、天光」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_008",
+          "message": "分镜光线的光源和风格指南冲突（分镜「日光」，风格指南「台灯、天光」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_009",
+          "message": "分镜光线的光源和风格指南冲突（分镜「日光」，风格指南「台灯、天光」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_011",
+          "message": "分镜光线的光源和风格指南冲突（分镜「日光」，风格指南「台灯、天光」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_012",
+          "message": "分镜光线的光源和风格指南冲突（分镜「日光」，风格指南「台灯、天光」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_013",
+          "message": "分镜光线的光源和风格指南冲突（分镜「日光」，风格指南「台灯、天光」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "object_carry",
+      "name": "物件承担戏剧",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 12,
+      "critical": 0,
+      "warn": 1,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-14",
+          "severity": "warn",
+          "where": "director",
+          "message": "运镜复读：shot_scene_001_001 与 shot_scene_001_002 连续使用同一种运镜（dolly/in，中间仅隔 0 镜）——运镜是配给制，相邻镜头换型或改静止"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "chain_action",
+      "name": "连续动作链",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 12,
+      "critical": 0,
+      "warn": 1,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DPT-15",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_004",
+          "message": "提示词里同一句出现两遍：「画纸上歪扭的「爸爸」两个字在台灯光下清晰可见」——视频模型会当成两个连续动作或两次运镜"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "night_exterior",
+      "name": "室外夜景",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 15,
+      "critical": 0,
+      "warn": 4,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_006",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_008",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_012",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-09",
+          "severity": "warn",
+          "where": "scene_001",
+          "message": "这场戏切了 15 镜，过碎（切碎 = 不连贯 + 更贵），建议合并"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "slow_threat",
+      "name": "慢节奏威胁",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 14,
+      "critical": 0,
+      "warn": 14,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_004",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_007",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_009",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-03",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_011",
+          "message": "镜头时长 3.0s 超出目标模型可行区间 [4.0, 15.0]s，多半会被忽略或失败"
+        },
+        {
+          "rule": "DIR-09",
+          "severity": "warn",
+          "where": "scene_001",
+          "message": "这场戏切了 14 镜，过碎（切碎 = 不连贯 + 更贵），建议合并"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_000",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_001",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_003",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_005",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_006",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_008",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_010",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_012",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        },
+        {
+          "rule": "LNG-04",
+          "severity": "warn",
+          "where": "scene_001/shot_scene_001_013",
+          "message": "分镜光线的光源和风格指南冲突（分镜「窗」，风格指南「灯泡、钨丝」）：同一场的光从美术指导到导演被定了两次，提示词只会照抄其中一处"
+        }
+      ],
+      "judge": []
+    },
+    {
+      "case": "money_group",
+      "name": "排钱多机位戏",
+      "ok": true,
+      "blocked": false,
+      "error": "",
+      "note": "",
+      "shots": 10,
+      "critical": 0,
+      "warn": 0,
+      "judge_total": null,
+      "judge_dims": {},
+      "failures": [],
+      "judge": []
+    }
+  ]
+}

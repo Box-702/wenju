@@ -11,7 +11,7 @@
 资产与版本全部落库。
 
 ```
-用户 ←→ 对话 Agent（手写工具循环，53 个工具目录；基础工具常驻，其余按技能解锁）
+用户 ←→ 对话 Agent（手写工具循环，54 个工具目录；基础工具常驻，其余按技能解锁）
           ├── 改编工作流（LangGraph 7 节点 + interrupt 人审）→ 剧本版本
           ├── 剧组三函数（导演 → 美术 → 摄影）→ 分镜 / 视觉锚 / 视频提示词
           ├── 出片（Provider 抽象 → 队列 → 巡检 → 拼接 → 配音字幕）
@@ -44,7 +44,7 @@
 | 想改 | 去哪 |
 |---|---|
 | 写作 / 分镜规则 | `app/skills/*/SKILL.md`（不用动代码，改完跑 `python -m evals.run`） |
-| 对话行为与工具 | `app/chat/loop.py`（内核）+ `app/chat/tools/*`（53 个工具按域拆） |
+| 对话行为与工具 | `app/chat/loop.py`（内核）+ `app/chat/tools/*`（54 个工具按域拆） |
 | 改编流程 | `app/agent/graph.py` + `nodes.py` |
 | 模型厂商 | `app/llm/providers.py` 加一条 `ProviderSpec` |
 | 出片供应商 | `app/video/providers/` + `registry.py` |
@@ -71,7 +71,7 @@ app/
 ├── agent/      改编智能体   —— LangGraph 状态图（固定流程 + interrupt 人机协同）+ 后台任务运行器
 ├── chat/       对话编排层   —— 手写工具循环（loop.py）+ 会话消息队列（turn_queue.py）+ 工具实现（chat/tools/，含 generation_models.py）
 ├── crew/       剧组 Agent   —— 导演 / 美术指导 / 摄影指导
-├── media/      参考资产层   —— 资产键解析（assets）/ 角色造型（looks）/ 地点状态（location_states，D-82）/ 单图画布规格（image_canvas，D-86）/ 图片质检注册回填 / 配音 / 字幕 / 白模施工单
+├── media/      参考资产层   —— 资产键解析（assets）/ 角色造型（looks）/ 地点状态（location_states，D-82）/ 单图画布规格（image_canvas，D-86）/ 图片质检注册回填 / 配音 / 字幕 / 白模施工单 / 声音设计（audio_design，D-120 固定音色块）
 └── video/      视频生成层   —— Provider 抽象 + 队列 + 巡检 + 连续性 + 拼接 + 成片合成 + 质检 + 出片前体检 + 用量摘要（D-53）
 
 N2D/                          小说→成片直跑工作流（体检/批处理用，与产品共用同一套 app/* 函数）
@@ -100,7 +100,7 @@ evals/                        评测工具（不被 app/ 运行时反向依赖�
 | 包 / 模块 | 行数 | 说明 |
 |---|---|---|
 | `video/` | 5430 | Provider 适配 + 队列 + 巡检 + 拼接 + 合成 + 质检 + 出片前体检 + 用量摘要 |
-| `chat/` | 5298 | 内核 + 编排 + 会话消息队列 + **53 个工具实现**（2026-11-27 实测） |
+| `chat/` | 5298 | 内核 + 编排 + 会话消息队列 + **54 个工具实现**（2026-11-27 实测） |
 | `media/` | 3821 | 参考资产 / 地点状态 / 配音 / 字幕 / 白模施工 / 资产实体层 |
 | `api/` | 4010 | REST 接口（含场景状态与记忆编辑） |
 | `pipeline/` | 5853 | 内容生产线：导入、两阶段生成、patch、评审、题材画像、建图、提示词包、故事规划、台词修复 |
@@ -278,7 +278,7 @@ OpenAI 兼容服务都支持它——**MiniMax 实测报 `2013 unknown response_
 
 先给结论，因为这块最容易想歪：
 
-> **只有一个 LLM Agent（对话编排层），调度 53 个工具。剧组三个「角色」是函数，不是进程。**
+> **只有一个 LLM Agent（对话编排层），调度 54 个工具。剧组三个「角色」是函数，不是进程。**
 > **「按需加载」只发生在主 Agent 那一层；剧组三个角色的技能是每次全量拼进系统提示的。**
 
 为什么不做进程级多 Agent（每个角色独立上下文、独立工具集、互相通信）：它们各自只做
@@ -290,16 +290,22 @@ OpenAI 兼容服务都支持它——**MiniMax 实测报 `2013 unknown response_
 
 | Agent | 角色 | 职责 |
 |---|---|---|
-| **ChatConductor** | 前厅 / 调度 | 绑定 53 个工具理解用户意图，把请求路由到确定性流水线或后台剧组任务 |
+| **ChatConductor** | 前厅 / 调度 | 绑定 54 个工具理解用户意图，把请求路由到确定性流水线或后台剧组任务 |
 
 **内核是手写的显式循环**（`app/chat/loop.py`，2026-11-05 替换掉 LangGraph 的 StateGraph + ToolNode）：
 
 ```
-for step in range(max_steps):        # 上限 8 轮，防止无限工具调用
+for step in range(max_steps):        # 软 16 / 硬 32 步，无进展熔断（连续重复/全失败）
     resp = model(messages, tools)
     没有 tool_calls → 结束
     for call: 执行工具 → messages.append(tool 结果)
+硬上限 → 不绑工具调一次模型写收尾总结（模型不配合才退回固定文案）
 ```
+
+- **工具预算（2026-12-26，D-123）**：8 步硬截断改成软预算 16 步（注入一次内部收尾提醒）+ 硬上限 32 步；
+  连续 3 步同工具同参数或连续 3 步全部失败触发无进展熔断；撞线时调一次不绑工具的收尾总结；
+  本轮旧工具结果超过字符预算 80% 时折叠到 400 字；已加载技能跨轮恢复（重注正文进系统提示）；
+  跨轮轨迹摘要最多 24 条 / 每条 120 字。见 [`DEVELOPMENT.md`](DEVELOPMENT.md) 5.175。
 
 - **消息用 OpenAI 兼容的 dict**（role/content/tool_calls/tool_call_id）——所有 provider 都是这个协议，
   协议本身不绑框架类型。LangChain 只在调模型那一刻被适配一次（`_to_lc_messages`），
@@ -312,7 +318,7 @@ for step in range(max_steps):        # 上限 8 轮，防止无限工具调用
 系统提示分两层：**触发器留在提示词**（决定该调哪个工具，每轮都要用），**执行细则进技能**
 （`audience: main` 的八个 SKILL.md，由 `load_skill` 工具按需拉）。见 [`DECISIONS.md` D-14](DECISIONS.md)。
 
-53 个工具的实现按域拆在 `app/chat/tools/`（conductor 只留编排，`build_chat_tools` 是装配壳）：
+54 个工具的实现按域拆在 `app/chat/tools/`（conductor 只留编排，`build_chat_tools` 是装配壳）：
 `screenplay.py`（项目与改编）/ `project.py`（换作品，D-77）/ `source.py`（读原文）/ `script_reader.py`（读作品）/
 `production.py`（一键流水线）/ `crew.py`（剧组）/ `asset.py`（资产与音色）/
 `video.py`（出片与素材）/ `memory_tools.py`（记忆与技能），
@@ -389,11 +395,11 @@ render_skill() 取 SKILL.md 全文 → 拼进 system prompt → llm.chat() 一�
 
 | 机制 | 说明 |
 |---|---|
-| 三层用户记忆 | `global → project → conversation` 三种作用域，由 `remember` / `recall` 两个工具读写；按作用域注入系统提示 |
-| 滚动摘要 | 超过阈值把旧消息压成目标 ≤300 字的事实清单（存 `conversations.summary_json`）；超长消息每轮分段处理，全部完成后才覆盖；保存有限的输入消息 ID 并标明清单是否完整，ID 仅为候选来源；可按摘要条目与候选原文核对字面位置并检测原文改变；用户可主动请求所选来源（全文合计最多 12000 字）的模型关系建议，结果不等于事实证明；原始历史仍是权威，摘要可能遗漏或编造事实 |
-| 审阅决策自动学习 | 用户在审阅卡片上的接受/拒绝决策会被提炼成偏好记忆 |
+| 三层用户记忆 | `global → project → conversation` 三种作用域，由 `remember` / `recall` 等工具读写；按作用域注入系统提示；自动记忆仅来自审阅接受/拒绝与确认卡拍板（例行批准不落记忆），带 `source_ref` 来源引用与同内容幂等去重（D-118） |
+| 滚动摘要 | 超过阈值把旧消息压成目标 ≤300 字的事实清单（存 `conversations.summary_json`）；待压缩段除条数外，字符达 12000 水位也提前压一档（D-119）；触发时记 INFO 日志（trigger=count/char/partial、pending/batch/remaining 规模，不记正文）；超长消息每轮分段处理，全部完成后才覆盖；保存有限的输入消息 ID 并标明清单是否完整，ID 仅为候选来源；可按摘要条目与候选原文核对字面位置并检测原文改变；用户可主动请求所选来源（全文合计最多 12000 字）的模型关系建议，结果不等于事实证明；原始历史仍是权威，摘要可能遗漏或编造事实 |
+| 审阅决策自动学习 | 用户接受/拒绝改编提议会确定性写入决策/反馈记忆；确认卡拍板写项目决定；两者都带来源引用（`agent_run_id` / `choice_id`） |
 
-记忆是**按需加载**的：只有需要时才从 DB 读，不常驻上下文。
+记忆是**按需加载**的：只有需要时才从 DB 读，不常驻上下文。每轮 `_prepare_turn` 会在后端 INFO 日志记录上下文构成字数（系统提示/项目概况/记忆目录/摘要/历史/本轮输入，只记长度不记正文）。
 
 ### 3.6 技能（Skill）—— `app/skills/`
 

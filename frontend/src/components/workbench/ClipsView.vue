@@ -204,7 +204,7 @@ function isApprovedOf(c) {
   return c?.head.prompt_status === 'approved'
 }
 function approvalTitle(c) {
-  return isApprovedOf(c) ? '' : '提示词还没批准，先点提示词文本进审阅器批准'
+  return isApprovedOf(c) ? '' : '提示词待审阅——直接点击提交会按当前内容自动批准（两步确认）'
 }
 
 // 资产 chip：从片段全部文本扫 @名(char_xxx)/@名(loc_xxx)
@@ -306,7 +306,8 @@ onBeforeUnmount(() => Object.values(armTimers).forEach(clearTimeout))
 function moneyAct(c, kind, fn) {
   const key = `${kind}:${c.key}`
   return () => {
-    if (!isApprovedOf(c)) { notify('请先点这段提示词文本进审阅器批准', 'info'); return }
+    // 手动点击本身就是用户确认：未批准的提示词由提交函数自动按当前内容批准。
+    // 只有 Agent 工具链仍需先走「批准确认卡」的硬闸门。
     confirmRun(key, fn)
   }
 }
@@ -616,7 +617,7 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
               <button
                 class="icon-btn" type="button"
                 :class="{ danger: armed[`r:${c.key}`] }"
-                :disabled="!isApprovedOf(c) || busy[`r:${c.key}`]"
+                :disabled="busy[`r:${c.key}`] || !shownPrompt(c.head)"
                 :title="armed[`r:${c.key}`] ? '再点一次就真的重出（会提交新任务）' : approvalTitle(c) || '重出该片段'"
                 @click="moneyAct(c, 'r', () => rerollShot(c.head.id))()"
               >
@@ -625,7 +626,7 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
               <button
                 class="small" type="button"
                 :class="{ danger: armed[`s:${c.key}`] }"
-                :disabled="!isApprovedOf(c) || busy[`s:${c.key}`]"
+                :disabled="busy[`s:${c.key}`] || !shownPrompt(c.head)"
                 :title="armed[`s:${c.key}`] ? '再点一次确认提交' : approvalTitle(c) || '480P 快速验证'"
                 @click="moneyAct(c, 's', () => submitSampleVideo(c.head))()"
               >
@@ -634,7 +635,7 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
               <button
                 class="small primary" type="button"
                 :class="{ danger: armed[`f:${c.key}`] }"
-                :disabled="!isApprovedOf(c) || busy[`f:${c.key}`]"
+                :disabled="busy[`f:${c.key}`] || !shownPrompt(c.head)"
                 :title="armed[`f:${c.key}`] ? '再点一次确认提交' : approvalTitle(c) || '提交正式出片'"
                 @click="moneyAct(c, 'f', () => submitVideoJob(c.head))()"
               >

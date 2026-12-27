@@ -417,9 +417,17 @@ class Memory(Base):
     project_id: Mapped[str | None] = mapped_column(index=True, default=None)
     conversation_id: Mapped[str | None] = mapped_column(index=True, default=None)
     content: Mapped[str] = mapped_column(default="")
-    source: Mapped[str] = mapped_column(default="user")  # user | auto（从审阅决策学到的）
+    source: Mapped[str] = mapped_column(default="user")  # user | auto（审阅/确认卡决定；例行批准不落记忆）
+    # 来源引用（JSON）：agent_run_id / choice_id 等，供审计与后续整理回溯原始动作。
+    source_ref_json: Mapped[str] = mapped_column(default="{}")
     active: Mapped[bool] = mapped_column(default=True)
     created_at: Mapped[datetime] = mapped_column(default=_now)
+    updated_at: Mapped[datetime] = mapped_column(default=_now, onupdate=_now)
+
+    @property
+    def source_ref(self) -> dict[str, Any]:
+        data = _json_load(self.source_ref_json, {})
+        return data if isinstance(data, dict) else {}
 
 
 # =====================================================================
@@ -787,6 +795,18 @@ class Store:
                 if "images_json" not in cols_msg:
                     with self.engine.begin() as conn:
                         conn.execute(text("ALTER TABLE chat_messages ADD COLUMN images_json VARCHAR DEFAULT '[]'"))
+
+            # ---- memories 表：来源引用与更新时间（老库补列，2026-12-22）----
+            if "memories" in tables:
+                cols_mem = {c["name"] for c in insp.get_columns("memories")}
+                with self.engine.begin() as conn:
+                    if "source_ref_json" not in cols_mem:
+                        conn.execute(text(
+                            "ALTER TABLE memories ADD COLUMN source_ref_json VARCHAR DEFAULT '{}'"))
+                    if "updated_at" not in cols_mem:
+                        conn.execute(text("ALTER TABLE memories ADD COLUMN updated_at TIMESTAMP"))
+                        conn.execute(text(
+                            "UPDATE memories SET updated_at = created_at WHERE updated_at IS NULL"))
 
             # ---- conversations 表：project_id 需可空（全局对话）----
             # 「聊天与项目解耦」只在新库里生效；老 Postgres 库的列仍是 NOT NULL，
@@ -1568,6 +1588,17 @@ class Store:
             s.refresh(row)
             return row
 
+    def has_pending_choice(self, project_id: str | None, conversation_id: str | None = None) -> bool:
+        """该会话是否还有没拍板的确认卡（拍板前排队消息不得进入下一轮）。"""
+        with self.session() as s:
+            q = s.query(PendingChoice.id).filter(
+                PendingChoice.status == "pending",
+                PendingChoice.conversation_id == (conversation_id or ""),
+            )
+            if project_id:
+                q = q.filter(PendingChoice.project_id == project_id)
+            return q.first() is not None
+
     def take_confirmed_model_choice(self, project_id: str, conversation_id: str,
                                     kind: str) -> tuple[str, str] | None:
         """Consume one confirmed model card for the next generation in this chat."""
@@ -1606,8 +1637,19 @@ class Store:
         project_id: str | None = None,
         conversation_id: str | None = None,
         source: str = "user",
+        source_ref: dict[str, Any] | None = None,
     ) -> Memory:
         with self.session() as s:
+            if source == "auto":
+                # 自动沉淀只做确定性精确去重：同一作用域下相同内容不再重复写入；
+                # 用户停用过的同内容自动记忆也不复活（尊重用户关掉的决定）。
+                existing = (s.query(Memory)
+                            .filter_by(kind=kind, scope=scope, project_id=project_id,
+                                       conversation_id=conversation_id, content=content,
+                                       source="auto")
+                            .first())
+                if existing is not None:
+                    return existing
             m = Memory(
                 id=gen_id("mem"),
                 kind=kind,
@@ -1616,6 +1658,7 @@ class Store:
                 conversation_id=conversation_id,
                 content=content,
                 source=source,
+                source_ref_json=json.dumps(source_ref or {}, ensure_ascii=False),
             )
             s.add(m)
             s.commit()

@@ -203,7 +203,8 @@ def start_reference_assets(project_id: str) -> dict[str, object]:
         def _progress(msg: str) -> None:
             runner.update_step(task.id, msg, "running")
 
-        refs = build_reference_assets(version.script, guide, on_progress=_progress)
+        refs = build_reference_assets(version.script, guide, on_progress=_progress,
+                                      store=store, project_id=p.id)
         from ..media.looks import register_generated_images
         store.merge_video_style(p.id, register_generated_images(store.get_video_style(p.id) or {}, version.script, refs))
         return f"已生成 {len(refs)} 张资产图：{'、'.join(refs)}"

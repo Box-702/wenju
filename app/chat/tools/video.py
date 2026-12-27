@@ -368,14 +368,36 @@ def build(ctx: ToolContext) -> list:
         if target is None:
             return f"没有找到镜头 {shot_id}，可以先用 get_status(detail=\"shots\") 确认 id。"
         was_approved = target.get("prompt_status") == "approved"
+        from ...crew.dramaturgy import prompt_structure_issues, refresh_prompt_audits
+
+        sv = store.latest_version(p)
+        line = ""
+        ref = str(target.get("dialogue_ref") or "")
+        if sv is not None and ref:
+            for sc in sv.script.scenes:
+                for b in sc.beats:
+                    if b.id == ref and (b.line or "").strip():
+                        line = b.line
+                        break
+                if line:
+                    break
+        old_prompt = str(target.get("group_prompt") or target.get("video_prompt") or "")
+        structure_issues = prompt_structure_issues(new_prompt, old_prompt, dialogue_line=line)
+        if structure_issues:
+            return (
+                "这次改写被拒绝，因为会丢掉镜头提示词的必要结构："
+                + "；".join(structure_issues)
+                + "。请保留原有环境锚、人物锚、声音层与官方台词句式（角色说话：「…」），"
+                  "只按用户要求修改对应正文/台词后重试；不要整段压缩成短句。"
+            )
         target["video_prompt"] = new_prompt
         target["prompt_status"] = "needs_review"
         target["prompt_review_note"] = "对话中编辑，待审"
-        from ...crew.dramaturgy import refresh_prompt_audits
 
         # style_guide 是 dict property：安全取 camera_style（审计排除用）。
         style_ctx = str((v.style_guide or {}).get("camera_style") or "")
-        refresh_prompt_audits(shots, style_context=style_ctx)
+        refresh_prompt_audits(shots, style_context=style_ctx,
+                              script=sv.script if sv is not None else None)
         version = store.create_video_version(
             project_id=p.id, shots=shots, style_guide=v.style_guide,
             source_type="manual", label="对话中编辑镜头提示词",
@@ -426,7 +448,8 @@ def build(ctx: ToolContext) -> list:
         if not rep.repaired_shots:
             return "台词与剧本一致，不需要修复。"
         style_ctx = str((v.style_guide or {}).get("camera_style") or "")
-        refresh_prompt_audits(shots, style_context=style_ctx)
+        refresh_prompt_audits(shots, style_context=style_ctx,
+                              script=sv.script if sv is not None else None)
         version = store.create_video_version(
             project_id=p.id, shots=shots, style_guide=v.style_guide,
             source_type="manual", label="台词一致性修复",
@@ -459,7 +482,9 @@ def build(ctx: ToolContext) -> list:
         if not changed:
             return "因多处匹配需要精确定位，这次没有改动。" + tail
         style_ctx = str((v.style_guide or {}).get("camera_style") or "")
-        refresh_prompt_audits(shots, style_context=style_ctx)
+        sv = store.latest_version(p)
+        refresh_prompt_audits(shots, style_context=style_ctx,
+                              script=sv.script if sv is not None else None)
         version = store.create_video_version(
             project_id=p.id, shots=shots, style_guide=v.style_guide,
             source_type="manual", label="提示词文字替换",

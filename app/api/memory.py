@@ -32,10 +32,12 @@ def _memory_dict(m: Any) -> dict[str, Any]:
         "scope": m.scope,
         "content": m.content,
         "source": m.source,
+        "source_ref": m.source_ref,
         "active": bool(m.active),
         "project_id": m.project_id,
         "conversation_id": m.conversation_id,
         "created_at": m.created_at.isoformat() if m.created_at else None,
+        "updated_at": m.updated_at.isoformat() if m.updated_at else None,
     }
 
 

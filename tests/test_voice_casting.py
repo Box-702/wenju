@@ -199,9 +199,24 @@ def test_比对侧不合成不写库():
     assert st.assets == []          # 没合成任何样音
 
 
-def test_比对侧复用缓存样音():
+def test_默认描述驱动不烧TTS样音(monkeypatch):
+    """D-120 新默认：音色锚走提示词里的固定音色块，不再自动合成 TTS 样音。"""
+    from app.video import service as svc
+
+    def _boom(*_a, **_kw):
+        raise AssertionError("描述驱动模式不应调用 TTS 样音合成")
+
+    monkeypatch.setattr(svc, "_voice_sample", _boom)
     st = FakeStore({})
-    # 先让提交侧的缓存命中路径：手工塞一条已存在的样音
+    plan = [{"id": "shot_a", "scene_id": "scene_001", "dialogue_ref": "beat_001"}]
+    got = voice_audios_for(st, "p", plan, "shot_a", _script(),
+                           provider="seedance", synthesize=True)
+    assert got == [] and st.assets == []
+
+
+def test_旧参考音频桥需显式开启():
+    """voice_anchor_mode=reference 时保留旧路径（TTS 样音 → reference_audio）。"""
+    st = FakeStore({"voice_anchor_mode": "reference"})
     cast = cast_and_persist(st, "p", _script())
     cid, vid = "char_001", cast.voices_by_id["char_001"]
     st.assets.append(_Asset(f"音色样音::{cid}::{vid}", f"/api/assets/file/{cid}"))
@@ -228,6 +243,14 @@ def test_真换过音色判成新意图():
     assert not _intent_params_equal(
         {"duration_sec": 5, "reference_audios": ["/api/assets/file/old"]},
         {"duration_sec": 5, "reference_audios": ["/api/assets/file/new"]},
+    )
+
+
+def test_切到描述驱动不把旧样音任务判成新意图():
+    """D-120：旧任务带过样音、新意图为空——同一件事，不重烧。"""
+    assert _intent_params_equal(
+        {"duration_sec": 5, "reference_audios": ["/api/assets/file/old"]},
+        {"duration_sec": 5, "reference_audios": None},
     )
 
 

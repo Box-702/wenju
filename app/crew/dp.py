@@ -64,6 +64,38 @@ MAX_SCENES_PER_DP_CALL = 2
 # body 里是否提到了摄影机/镜头——用来判断 LLM 有没有把运镜写进去。
 _CAMERA_WORDS = ("镜头", "摄影机", "摄像机", "运镜", "机位", "camera", "lens", "shot")
 
+#: 方向性提及（画外人物）：focus 选人物锚时先剥掉这些片段，
+#: 「玉帝抬眼看向观音」里的观音在画外，不能注进本镜人物锚（004_020 实测）。
+_OFFSCREEN_MENTION_RE = re.compile(
+    r"(?:看向|望向|盯向|转向|朝向|朝着|面向|对着)[^，。；、]{1,8}"
+    r"|[^，。；、]{0,6}方向"
+)
+_STATIC_CAMERA_RE = re.compile(r"(固定机位|机位固定不动|全程不移动|固定镜头)", re.IGNORECASE)
+
+
+def _strip_offscreen_mentions(text: str) -> str:
+    """去掉「看向 X / X 方向」这类画外方向提及，避免把画外人物算成出场主体。"""
+    return _OFFSCREEN_MENTION_RE.sub("", text or "")
+
+
+def _fix_camera_contradiction(body: str, camera: Any, language: str = "zh") -> str:
+    """DP 装配兜底：camera 字段非 static 时去掉正文里的「固定机位」字样。
+
+    2026-12-26 实测 003_013：camera=tilt up，LLM 正文写了「仰角约 10 度，
+    固定机位，镜头由画面下部的金箍棒缓慢向上摇至悟空面孔」——两条机位指令
+    打架。这里只做确定性消解：有运镜就删「固定机位」类说法，保留路径描述。
+    """
+    cam = camera if isinstance(camera, dict) else {}
+    ctype = str(
+        cam.get("type") if cam else getattr(camera, "type", "") or ""
+    ).strip().lower()
+    if not body or ctype in ("", "static"):
+        return body
+    cleaned = _STATIC_CAMERA_RE.sub("机位", str(body or ""))
+    cleaned = re.sub(r"机位[，,；;]\s*(?=镜头|摄影机)", "", cleaned)
+    cleaned = re.sub(r"机位\s*(?=镜头)", "", cleaned)
+    return cleaned
+
 
 def _mentions_camera(text: str) -> bool:
     low = text.lower()
@@ -166,6 +198,66 @@ def _dedupe_sentences(text: str, *, min_len: int = 8) -> str:
     return "".join(out)
 
 
+def _clause_keys(text: str, *, min_len: int = 8) -> set[str]:
+    """把一段文字切成子句并返回规范化 key 集合（给去重当「已出现」底账）。"""
+    keys: set[str] = set()
+    for part in re.split(r"[，。；;、\n]+", text or ""):
+        key = _DEDUPE_KEY_RE.sub("", part)
+        if len(key) >= min_len:
+            keys.add(key)
+    return keys
+
+
+def _dedupe_clauses(text: str, *, min_len: int = 8, seen: set[str] | None = None) -> str:
+    """删掉跨句子逐字重复的子句（保留第一处），修补 2026-12-26 实测的重复放大。
+
+    `_dedupe_sentences` 只认整句相同；final_frame / 正文重述经常是「同一句嵌在
+    更长的句子里」——例如 001_004 的「蟠桃与金丹散落一地」在正文和终帧出现 3 次，
+    004_018 的外观锚被正文又抄一遍。含引号的台词句跳过，避免误删台词。
+    """
+    if not text:
+        return text
+    seen = set(seen or ())
+    out: list[str] = []
+    for sent in re.split(r"(?<=[。！？!?])", text):
+        if not sent.strip():
+            continue
+        if any(q in sent for q in ("「", "『", "“", '"')):
+            # 不改带引号的句子（台词不能误删），但把引号外的子句记入底账：
+            # 「…败报边缘在案面上翘起…说完：「台词」」整句跳过会让后文/终帧里的
+            # 同子句去不掉（2026-12-27 重跑 004_017 实测）。
+            outside = re.sub(r"[「『“][^」』”]*[」』”]|\"[^\"]*\"", "，", sent)
+            for clause in re.split(r"[，,；;、。！？!?]+", outside):
+                key = _DEDUPE_KEY_RE.sub("", clause)
+                if len(key) >= min_len:
+                    seen.add(key)
+            out.append(sent)
+            continue
+        end_m = re.search(r"[。！？!?]+$", sent)
+        end = end_m.group(0) if end_m else ""
+        parts = re.split(r"([，,；;、])", sent)
+        kept: list[str] = []
+        for i in range(0, len(parts), 2):
+            clause = parts[i]
+            sep = parts[i + 1] if i + 1 < len(parts) else ""
+            key = _DEDUPE_KEY_RE.sub("", clause)
+            if key in seen and len(key) >= 4:
+                # 底账来自头部锚（min_len=4）：正文再抄一遍外观/环境锚的短子句也删
+                continue
+            if len(key) >= min_len:
+                seen.add(key)
+            kept.append(clause + sep)
+        rebuilt = "".join(kept)
+        rebuilt = re.sub(r"^[，,；;、]+", "", rebuilt)
+        rebuilt = re.sub(r"[，,；;、。！？!?]+$", "", rebuilt)
+        rebuilt = re.sub(r"[，,；;、]{2,}", "，", rebuilt)
+        if rebuilt.strip():
+            if end:
+                rebuilt += end
+            out.append(rebuilt)
+    return "".join(out)
+
+
 def _split_overlong_groups(shots: list[Shot], max_duration: float) -> list[str]:
     """把总时长超过一次生成上限的镜头组拆成多个生成单元（就地改 group_id）。
 
@@ -221,6 +313,22 @@ def _split_overlong_groups(shots: list[Shot], max_duration: float) -> list[str]:
 _SENT_SPLIT_RE = re.compile(r"([^。！？!?\n]+[。！？!?]?)")
 
 
+def _voice_block_for(blocks: dict[str, str] | None, char_id: str, name: str) -> str:
+    """按角色 id 取音色块；没有时退回角色名（兼容调用方只传名字的旧形态）。"""
+    if not blocks:
+        return ""
+    return str(blocks.get(char_id) or blocks.get(name) or "").strip()
+
+
+def _voice_sentence(speaker: str, desc: str, language: str) -> str:
+    """把音色块拼成提示词里的一句，逐字复用音色块本身，不改写。"""
+    desc = str(desc or "").strip().rstrip("。")
+    if language == "zh":
+        return f"{speaker}的嗓音：{desc}" if speaker else f"嗓音：{desc}"
+    label = f"Voice of {speaker}" if speaker else "Voice"
+    return f"{label}: {desc}."
+
+
 def _insert_dialogue(body: str, line: str, shot: Shot, language: str) -> str:
     """把台词句插进动作链中段（2026-11-20《替身v2》复盘）。
 
@@ -257,7 +365,9 @@ def _insert_dialogue(body: str, line: str, shot: Shot, language: str) -> str:
 def _fold_group_prompts(shots: list[Shot], parts: dict[str, dict[str, str]],
                         *, language: str, provider: str = "",
                         max_duration: float = 15.0,
-                        spatial_anchors: dict[str, str] | None = None) -> None:
+                        spatial_anchors: dict[str, str] | None = None,
+                        character_names: list[str] | None = None,
+                        location_names: list[str] | None = None) -> None:
     """把同 group 的机位折叠成一条组提示词（就地写 group_prompt 到组头镜头）。
 
     切镜语法按厂商分支（D-52 定案，用户四维验收+切点数据同向）：
@@ -343,7 +453,8 @@ def _fold_group_prompts(shots: list[Shot], parts: dict[str, dict[str, str]],
         # 审计对组提示词同样跑一遍（双重审计语义延伸到组头）
         members[0].prompt_audit = (members[0].prompt_audit or []) + [
             a for a in audit_video_prompt({"video_prompt": group_prompt},
-                                          style_context=style)
+                                          style_context=style,
+                                          location_names=location_names)
             if a not in (members[0].prompt_audit or [])
         ]
 
@@ -522,9 +633,14 @@ class DPAgent(CrewAgent):
         provider_label: str = "",
         prompt_language: str = "",
         max_duration: float = 0.0,
+        voice_blocks: dict[str, str] | None = None,
         **kwargs: Any,
     ) -> CrewTaskResult:
-        """构建视频提示词。"""
+        """构建视频提示词。
+
+        voice_blocks：{char_id: 固定音色块}。描述驱动音画同生（D-120）——
+        有台词的角色把音色块逐字注入本镜提示词，不依赖 TTS 预生成样音。
+        """
         if not breakdowns:
             return CrewTaskResult(success=False, summary="没有收到导演的镜头方案")
         all_shots: list[Shot] = [s for bd in breakdowns for s in bd.shots]
@@ -539,7 +655,8 @@ class DPAgent(CrewAgent):
         )
 
         if not self.llm.available:
-            return self._fallback(all_shots, script, style, language, style_guide)
+            return self._fallback(all_shots, script, style, language, style_guide,
+                                  voice_blocks=voice_blocks)
 
         # 厂商没给上限时按 15 秒（MiniMax/Seedance 现行硬边界）兜底。
         max_duration = max_duration or 15.0
@@ -558,12 +675,13 @@ class DPAgent(CrewAgent):
             for batch in batches:
                 batch_shots = [s for bd in batch for s in bd.shots]
                 user_prompt = self._build_prompt(
-                    script, batch, style_guide, language, has_anchors)
+                    script, batch, style_guide, language, has_anchors,
+                    voice_blocks=voice_blocks)
                 raw = self._invoke_json(system, user_prompt)
                 batch_updated = self._apply(
                     batch_shots, raw, script, style, style_guide,
                     language, provider=target_provider,
-                    max_duration=max_duration)
+                    max_duration=max_duration, voice_blocks=voice_blocks)
 
                 # 否定句有界修复（只修 1 轮）：装配完仍有否定描述时，让模型只把那些句子
                 # 改写成正向，再重新装配。规则层已经尽力，这里是确定性兜底。
@@ -571,7 +689,7 @@ class DPAgent(CrewAgent):
                     batch_updated = self._apply(
                         batch_shots, raw, script, style, style_guide,
                         language, provider=target_provider,
-                        max_duration=max_duration)
+                        max_duration=max_duration, voice_blocks=voice_blocks)
                 updated.extend(batch_updated)
                 stretched.extend(getattr(self, "_last_stretch", None) or [])
 
@@ -640,6 +758,8 @@ class DPAgent(CrewAgent):
         style_guide: StyleGuide | None,
         language: str,
         has_anchors: bool,
+        *,
+        voice_blocks: dict[str, str] | None = None,
     ) -> str:
         """把剧本场景的戏剧上下文 + 镜头方案 + 已有视觉锚交给 LLM。"""
         char_map = {c.id: c.name for c in script.characters}
@@ -659,6 +779,12 @@ class DPAgent(CrewAgent):
             if char_names:
                 for name, desc in list(char_names.items())[:12]:
                     parts.append(f"  人物·{name}：{desc}")
+            parts.append("")
+        if voice_blocks:
+            parts.append("【已固定的音色锚（逐镜由系统注入，不要改写、不要另编音色描述）】")
+            for cid, desc in list(voice_blocks.items())[:16]:
+                name = char_map.get(cid, cid)
+                parts.append(f"  声音·{name}：{desc}")
             parts.append("")
 
         for bd in breakdowns:
@@ -730,6 +856,7 @@ class DPAgent(CrewAgent):
             "保留呼吸感、光影写方向与相对关系、空间写人物编号与距离、背景人物各有各的事、"
             "只写看得见的东西、接触动作物理过程只给主事件（节拍≤两步、他人不再碰同一道具）、"
             "全篇正向描述无否定句、台词用官方音画句式写进提示词（`角色说话：「台词」`配姿态）、"
+            "声音按底噪/带秒声事件/远近三层/收尾四层写全（不写配乐）、音色以固定音色锚为准不要另编、"
             "以 final_frame 的可见状态收尾、情绪翻译成身体线索并禁用占位词。"
         )
         return "\n".join(parts)
@@ -783,6 +910,7 @@ class DPAgent(CrewAgent):
         language: str = "zh",
         provider: str = "",
         max_duration: float = 15.0,
+        voice_blocks: dict[str, str] | None = None,
     ) -> list[Shot]:
         """组装最终 video_prompt。
 
@@ -816,6 +944,8 @@ class DPAgent(CrewAgent):
         canon_chars = as_name_map(style_guide.character_appearances if style_guide else {}, _idx)
         canon_envs = as_name_map(style_guide.environment_descriptions if style_guide else {}, _idx)
         loc_map = {loc.id: loc.name for loc in script.locations}
+        location_names = [loc.name for loc in script.locations]
+        character_names = [c.name for c in script.characters]
         scene_loc_id = {sc.id: sc.location_id for sc in script.scenes}
 
         def _shot_loc_id(shot: Shot) -> str:
@@ -875,7 +1005,8 @@ class DPAgent(CrewAgent):
             llm_cast = cast_by_scene.get(shot.scene_id, {})
             focus: list[str] = []
             for src in (str(shot.subject or ""), body):
-                hit = [n for n in names if n and n in src]
+                cleaned_src = _strip_offscreen_mentions(src)
+                hit = [n for n in names if n and n in cleaned_src]
                 if hit:
                     focus = hit
                     break
@@ -913,6 +1044,21 @@ class DPAgent(CrewAgent):
             line_key = _DEDUPE_KEY_RE.sub("", beat.line) if beat is not None else ""
             body_key = _DEDUPE_KEY_RE.sub("", body)
             already = len(line_key) >= 4 and line_key in body_key
+            # 音色块（D-120）：有台词的角色把固定音色块注入本镜提示词，逐镜一字不改。
+            # 描述驱动音画同生靠它锁「同一个人的嗓子」——不依赖 TTS 样音参考。
+            voice_sentence = ""
+            if beat is not None:
+                speaker_name = char_map.get(beat.speaker or "", beat.speaker or "")
+                vdesc = _voice_block_for(voice_blocks, beat.speaker or "", speaker_name)
+                if vdesc:
+                    # LLM 会把音色锚自己抄进 prompt_body——有时还漏句末句号，
+                    # 把下一句直接粘在一起（2026-12-27 重跑实测「带天庭威严玉帝手臂…」）。
+                    # 先删掉它的副本，再由装配层按固定格式注入一次，保证逐字一致。
+                    for copy in (f"{speaker_name}的嗓音：{vdesc}。", f"{speaker_name}的嗓音：{vdesc}"):
+                        body = body.replace(copy, "")
+                    body = re.sub(r"。{2,}", "。", body).strip()
+                    if vdesc not in body:
+                        voice_sentence = _voice_sentence(speaker_name, vdesc, language)
             if beat is not None and not already:
                 speaker = char_map.get(beat.speaker or "", beat.speaker or "")
                 # OS 是画外音，不是张嘴说话：用「画外音」句式，避免模型给
@@ -927,11 +1073,18 @@ class DPAgent(CrewAgent):
                 else:
                     verb = "voice-over" if beat.type == "os" else "says"
                     line = f"{speaker} {verb}: \u201c{beat.line.strip()}\u201d"
+                if voice_sentence:
+                    line = f"{line}。{voice_sentence}"
+                    voice_sentence = ""
                 # 台词插在动作链中段，不拼句尾（2026-11-20《替身v2》实测：
                 # 台词在 770 字提示词的末尾，4 个台词镜只有 2 个真出了人声，
                 # −33dB 的镜就是「有字幕没声音」那类——尾部指令最容易被忽略）。
                 # 插入点：dialogue_at 落在第几句之后；没给就插第一句后。
                 body = _insert_dialogue(body, line, shot, language)
+            if voice_sentence:
+                # LLM 自己写了台词（没走兜底）时补在 body 末尾；final_frame 兜底
+                # 在其后照常收尾，角色音色块不会丢。
+                body = f"{body.strip().rstrip('。')}。{voice_sentence}。"
 
             # 最终画面兜底（U11）：模型把最后一帧当情绪目的地，body 必须以
             # final_frame 收尾；LLM 漏写时把导演方案里的结束帧补成最后一句。
@@ -942,6 +1095,12 @@ class DPAgent(CrewAgent):
             # 台词后常与原句重复，模型会当成两个连续动作。装配阶段直接删重复，
             # 不等审计提醒——句内含引号的台词句不参与去重。
             body = _dedupe_sentences(body)
+            # 跨句子重复子句（终帧/正文重述、人物锚被正文抄一遍）：2026-12-26 实测
+            # 001_004 同一状态写 3 遍。把头部锚的子句也作为「已出现」底账，正文
+            # 里再抄一遍外观锚的子句直接删掉。
+            _anchor_text = "。".join(x for x in (env, "；".join(cast)) if x)
+            body = _dedupe_clauses(body, seen=_clause_keys(_anchor_text, min_len=4))
+            body = _fix_camera_contradiction(body, shot.camera)
 
             # 风格段按本镜 body 重算（填空不覆盖）：body 已经交代了光影/运镜的，            # 就不再贴全片风格段的同类描述，避免两套指令打架。
             # 没有风格指南时退回调用方传入的 style 字符串。
@@ -977,7 +1136,8 @@ class DPAgent(CrewAgent):
             # 传入风格段以排除「本镜没有的运镜」——风格段每个镜头都带一遍，
             # 不排除会把所有镜头都误判成「一镜多运镜」。
             shot.prompt_audit = audit_video_prompt(
-                {"video_prompt": prompt}, style_context=eff_style
+                {"video_prompt": prompt}, style_context=eff_style,
+                location_names=location_names,
             )
             parts_by_shot[shot.id] = {
                 "env": pieces[0] if env else "",
@@ -999,6 +1159,7 @@ class DPAgent(CrewAgent):
             max_duration=max_duration,
             # 空间锚（白模施工单出的确定性文字，D-56）：有就拼，没有不占预算
             spatial_anchors=(style_guide.spatial_anchors if style_guide else None),
+            character_names=character_names, location_names=location_names,
         )
         return updated
 
@@ -1009,6 +1170,8 @@ class DPAgent(CrewAgent):
         style: str,
         language: str,
         style_guide: StyleGuide | None,
+        *,
+        voice_blocks: dict[str, str] | None = None,
     ) -> CrewTaskResult:
         """无模型时的回退：把风格指南的锚 + 镜头字段拼成基础提示词。"""
         loc_map = {loc.id: loc.name for loc in script.locations}
@@ -1049,12 +1212,21 @@ class DPAgent(CrewAgent):
                 )
             if shot.mood:
                 pieces.append(f"{shot.mood}氛围" if zh else f"{shot.mood} mood")
+            if voice_blocks and shot.dialogue_ref:
+                beat = next((b for b in (sc.beats if sc else [])
+                             if b.id == shot.dialogue_ref and (b.line or "").strip()), None)
+                if beat is not None:
+                    sp = char_map.get(beat.speaker or "", beat.speaker or "")
+                    vdesc = _voice_block_for(voice_blocks, beat.speaker or "", sp)
+                    if vdesc:
+                        pieces.append(_voice_sentence(sp, vdesc, language))
             pieces.append(style)
             shot.video_prompt = strip_spoken_quotes(
                 strip_slop("。".join(p.strip().rstrip("。") for p in pieces if p) + "。")
             )
             shot.prompt_audit = audit_video_prompt(
-                {"video_prompt": shot.video_prompt}, style_context=style
+                {"video_prompt": shot.video_prompt}, style_context=style,
+                location_names=[loc.name for loc in script.locations],
             )
         return CrewTaskResult(data=shots, summary=f"（无模型回退）为 {len(shots)} 个镜头拼装基础提示词")
 
@@ -1069,6 +1241,7 @@ def run_dp(
     provider_label: str = "",
     prompt_language: str = "",
     max_duration: float = 0.0,
+    voice_blocks: dict[str, str] | None = None,
 ) -> CrewTaskResult:
     """快捷入口：构建模型感知的视频提示词。"""
     agent = DPAgent(llm)
@@ -1080,4 +1253,5 @@ def run_dp(
         provider_label=provider_label,
         prompt_language=prompt_language,
         max_duration=max_duration,
+        voice_blocks=voice_blocks,
     )

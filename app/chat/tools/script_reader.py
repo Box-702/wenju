@@ -114,6 +114,21 @@ def build(ctx: ToolContext) -> list:
         env = style.get(ENV_DESCRIPTIONS) or {}
         refs = style.get(REFERENCE_IMAGES) or {}
         voice = style.get(VOICE_CASTING) or {}
+        # 定妆图/场景图现在主要落在 character_looks / location_states 里；
+        # 旧逻辑只查 reference_images，导致角色明明有定妆照却报「定妆图：无」，
+        # Agent 据此误判要重生成（2026-12-25《大闹天宫》实测）。
+        looks = style.get("character_looks") or {}
+        states = style.get("location_states") or {}
+        look_chars = {
+            str(v.get("character_id") or "")
+            for v in looks.values()
+            if isinstance(v, dict) and v.get("image")
+        }
+        state_locs = {
+            str(v.get("location_id") or "")
+            for v in states.values()
+            if isinstance(v, dict) and v.get("image")
+        }
         parts = [
             f"画风：{style.get('visual_style') or '—'}",
             f"色调：{'、'.join(style.get('color_palette') or []) or '—'}",
@@ -128,7 +143,7 @@ def build(ctx: ToolContext) -> list:
             appearance = lookup(ap, cid, idx)
             if appearance:
                 bits.append(f"造型：{appearance}")
-            if lookup(refs, cid, idx):
+            if lookup(refs, cid, idx) or cid in look_chars:
                 bits.append("定妆图：有")
             if lookup(voice, cid, idx):
                 bits.append("音色：已配")
@@ -141,7 +156,7 @@ def build(ctx: ToolContext) -> list:
             desc = lookup(env, lid, idx)
             if desc:
                 bits.append(f"环境：{desc}")
-            if lookup(refs, lid, idx):
+            if lookup(refs, lid, idx) or lid in state_locs:
                 bits.append("场景图：有")
             parts.append(f"- {lname}｜" + ("；".join(bits) if bits else "（未登记）"))
         return "\n".join(parts)

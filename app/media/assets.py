@@ -37,6 +37,7 @@ ENV_DESCRIPTIONS = "environment_descriptions"
 REFERENCE_IMAGES = "reference_images"
 VOICE_CASTING = "voice_casting"
 CHARACTER_GENDERS = "character_genders"
+VOICE_REFERENCES = "voice_references"   # 用户给角色传入的参考音频（D-121）
 
 ASSET_KEYS = (
     CHAR_APPEARANCES,
@@ -44,6 +45,7 @@ ASSET_KEYS = (
     REFERENCE_IMAGES,
     VOICE_CASTING,
     CHARACTER_GENDERS,
+    VOICE_REFERENCES,
 )
 
 # 名字匹配时忽略的字符（标点、空白、括号——「酒客甲」「酒客 甲」不该算两个人）。

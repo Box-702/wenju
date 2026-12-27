@@ -143,6 +143,32 @@ def test_edit_shot_prompt_resets_approval(store, llm, sample_text):
         {"project_id": pid, "shot_id": "shot_a", "prompt": "  "})
 
 
+def test_edit_shot_prompt_rejects_structure_stripping_rewrite(store, llm, sample_text):
+    """整段压缩重写把锚/声音层丢了 → 拒绝并保留原提示词（2026-12-26 裸提示词事故）。"""
+    tools, collector, pid = _project_with_script(store, llm, sample_text)
+    structured = (
+        "@天庭(loc_002)：白玉高台殿宇，蟠龙金柱。"
+        "人物：@玉帝(char_002)：中年男神，长脸细目。"
+        "天庭大殿内，玉帝端坐宝座。底噪是殿内低频；0.9秒 玉帝手指按在案面。"
+    )
+    store.create_video_version(project_id=pid, shots=[
+        {"id": "shot_a", "video_prompt": structured, "prompt_status": "needs_review"},
+    ], source_type="agent", label="结构化方案")
+    out = tools["edit_shot_prompt"].invoke({
+        "project_id": pid, "shot_id": "shot_a",
+        "prompt": "天庭大殿，玉帝手指按在案面。",
+    })
+    assert "被拒绝" in out and "缺少环境锚" in out and "缺少声音层" in out
+    latest = store.latest_video_version(store.get_project(pid))
+    assert latest.shots[0]["video_prompt"] == structured
+    # 保留结构的新提示词仍可正常写入
+    ok = tools["edit_shot_prompt"].invoke({
+        "project_id": pid, "shot_id": "shot_a",
+        "prompt": structured.replace("端坐宝座", "端坐宝座，眉头紧锁"),
+    })
+    assert "已更新镜头 shot_a" in ok
+
+
 def test_cancel_video_job_paths(store, llm, sample_text, monkeypatch):
     tools, _, pid = _project_with_shots(store, llm, sample_text)
 

@@ -24,6 +24,7 @@ from app.crew.director import count_action_units
 from app.crew.dramaturgy import (
     SHOT_FUNCTIONS,
     audit_breakdowns,
+    canonical_camera_moves,
     find_camera_moves,
     find_negations,
     find_repeated_clause,
@@ -113,8 +114,11 @@ def assert_director(
                     f"function 取值非法：{s.function!r}（合法值：{'/'.join(SHOT_FUNCTIONS)}）",
                 )
 
-            # 时长可行性
-            if not (MIN_SHOT_SEC <= s.duration_sec <= MAX_SHOT_SEC):
+            # 时长可行性：与生产 `_validate_continuity` 同口径——组内机位是
+            # 同一段生成里的切镜，单机位可以 2–3 秒，按组总时长（≥4s）校验，
+            # 不能把拆链兄弟/多机位组逐机位误报成超短镜头（2026-12-26 实测：
+            # 4 秒拆成 2×2s 后被 DIR-03 报了 17 条假 warn）。
+            if not s.group_id and not (MIN_SHOT_SEC <= s.duration_sec <= MAX_SHOT_SEC):
                 res.add(
                     "DIR-03", "warn", where,
                     f"镜头时长 {s.duration_sec}s 超出目标模型可行区间 "
@@ -301,9 +305,12 @@ def assert_dp(
         # 且只认「带镜头语境」的运镜动词——「拉出一道冷光带」不是 pull-out。
         # 这两条都是实测踩出来的：不剥风格段、不看语境，真实提示词会 4/4 全误报。
         own_text = strip_style_block(prompt, style_guide.camera_style if style_guide else "")
-        moves = set(find_camera_moves(own_text))
+        raw_moves = set(find_camera_moves(own_text))
         if s.camera.path:
-            moves |= set(find_camera_moves(s.camera.path))
+            raw_moves |= set(find_camera_moves(s.camera.path))
+        # 同义动词归一（后拉/拉远都是「拉」），与生产审计器同口径：
+        # 不归一会把同一运动数成两种，实测误报 DPT-06（3/4 条来自「后拉、拉远」）。
+        moves = set(canonical_camera_moves(list(raw_moves)))
         if len(moves) >= 2:
             res.add(
                 "DPT-06", "warn", where,
@@ -401,13 +408,10 @@ def assert_dp(
     return res
 
 
-#: 能一眼看出「换了个光源」的词。只收物理上互斥的几类：
-#: 窗光/日光 vs 人造灯 vs 屏幕光——同一场里从窗光切到台灯，人物脸光必然跳。
-_LIGHT_SOURCES = (
-    "窗", "斜阳", "夕阳", "阳光", "日光", "天光", "月光", "霓虹", "街灯", "路灯",
-    "台灯", "夜灯", "灯泡", "吊灯", "荧光灯", "灯管", "钨丝", "白炽", "烛", "火光",
-    "屏幕", "手机屏", "闪光灯",
-)
+#: 光源词表/光源句抽取统一在 app.crew.lighting（与导演-美术对账同源）。
+from app.crew.lighting import LIGHT_SOURCES as _LIGHT_SOURCES
+from app.crew.lighting import light_clauses as _light_clauses
+from app.crew.lighting import light_profile as _light_profile
 
 _SIDE_ZH = {"left": "左", "right": "右", "both": "左右都有"}
 
@@ -417,35 +421,6 @@ def _side_label(sides: set[str]) -> str:
     if len(sides) == 1:
         return _SIDE_ZH[next(iter(sides))]
     return _SIDE_ZH["both"]
-
-
-def _light_clauses(text: str) -> list[str]:
-    """切出真正在讲光的子句。
-
-    只在「讲光的那一小段」里找方向词，否则「左手腕的旧钢表」（人物锚）会被
-    当成「光从左边来」——实测这是最容易误报的一处。
-    """
-    out: list[str] = []
-    for part in re.split(r"[，。；;、]", str(text or "")):
-        if not re.search(r"光|灯|阳|烛|霓虹|月", part):
-            continue
-        if re.search(r"手|腕|指|脚|肩|耳|眼|眉", part):  # 身体部位不是光位
-            continue
-        out.append(part)
-    return out
-
-
-def _light_profile(text: str) -> tuple[set[str], set[str]]:
-    """从一段描述里抽出（光源集合, 方位集合）。抽不到就空集，空集不参与判定。"""
-    clauses = _light_clauses(text)
-    blob = "，".join(clauses)
-    sources = {s for s in _LIGHT_SOURCES if s in blob}
-    sides: set[str] = set()
-    if re.search(r"左", blob):
-        sides.add("left")
-    if re.search(r"右", blob):
-        sides.add("right")
-    return sources, sides
 
 
 def _anchor_similarity(anchor: str, prompt: str) -> float:

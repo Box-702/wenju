@@ -491,7 +491,14 @@ def cast_script(
         if explicit:
             voice_id = explicit
             source, basis = "casting", "资产库指定音色"
-            gender = gender_of_voice(explicit) if gender_of_voice(explicit) != "unknown" else gender
+            voice_gender = gender_of_voice(explicit)
+            if gender in ("male", "female") and voice_gender in ("male", "female") and voice_gender != gender:
+                result.warnings.append(
+                    f"角色「{c.name}」标注为{'男' if gender == 'male' else '女'}性，"
+                    f"但资产库指定的音色 {explicit} 是{'男' if voice_gender == 'male' else '女'}声——"
+                    "请在「资产库」核对性别或音色"
+                )
+            gender = voice_gender if voice_gender != "unknown" else gender
             if gender == "male":
                 used_male.add(voice_id)
             elif gender == "female":

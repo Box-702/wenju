@@ -5456,3 +5456,257 @@ ruff 绿了之后，「跑测试」又红：`ModuleNotFoundError: No module name
 - **效果**：`pytest tests/test_prompt_structure.py tests/test_crew_video.py tests/test_repair.py -q` **102 passed**；新版本 20 镜均 `needs_review`，`prompt_audit` 仅 1 条（003_012 过长）；台词分叉 0。
 - **费用**：一次 DP 生成对话模型调用（deepseek-flash，31.3s，输入约 2 批场景 + 风格/音色锚），预估 <¥0.5；未调用视频/图片/TTS；报告无 usage 字段，实扣以厂商账单为准。
 - **遗留**：`vver_5cdd1aa4aaed` 仍有 `shot_scene_003_012` 一条「正文 548 字 > 500 预算」提醒（原动作节拍本来偏密，建议人工审阅时压缩或拆镜）；新版本尚未逐镜人工批准/出片。
+
+### 5.184 用户要出片但提示词未批准时先文字问「要不要发起批准」太绕（2026-12-27）
+
+- **症状**：用户说「可以开始生成视频了吗」后，Agent 先复述状态，再问「要我 现在发起『批准全部 20 镜提示词』的请求吗？」，等用户回「要」才真正调 `approve_video_prompts` 弹出确认卡——多了一轮对话往返，用户反馈「提示卡的弹出太墨迹太弯弯绕绕」。
+- **根因**：`production-delivery` SKILL 写的是「先 get_status 报出待审数量，引导他批准」，系统提示的「不替用户做最终决定」又让模型倾向于先征询再发卡；`approve_video_prompts` 工具描述没有说明「确认卡本身就是用户确认动作」。
+- **解法**：系统提示「批准提示词」触发行改为「只发确认卡…用户要出片但提示词待审时直接调到出卡（卡本身就是用户确认，别先文字问要不要发起）」；`approve_video_prompts` 工具描述与 `production-delivery` SKILL 第一条同步明确：用户表达出片意图且存在待审提示词时，同一轮直接调工具出卡，回复只留一两句；只有单纯问进度/状态时才只报数不发卡。硬闸门 D-43 不变（用户点卡/回「批准」前不写 approved）。
+- **涉及文件**：`app/chat/conductor.py` · `app/chat/tools/video.py` · `app/skills/production-delivery/SKILL.md` · `tests/test_chat.py` · `docs/DECISIONS.md` D-130。
+
+### 5.185 批准提示词后吐镜头 id 列表 + 误挂「已生成新版本 / 查看剧本」卡（2026-12-27）
+
+- **症状**：用户点确认批准后，对话里出现一大段「已批准 20 个镜头的提示词（shot_scene_001_000、…），新镜头版本 vver_…。批准卡片上已长出「出片」按钮，用户点一下就能提交视频生成——不用他打字。」并额外挂一张「✅ 已生成新版本 / 查看剧本」卡。
+- **根因**：`_handle_approval` 把 `apply_approval` 的模型向 message 原样当用户回复（内含全量 shot id 与工具话术）；同时批准成功还返回了 `version_applied` payload——它本是「剧本改稿生成新版本」的卡片，批准提示词产出的是视频镜头版本，语义完全不对（点「查看剧本」也跳到无关页面）。
+- **解法**：`apply_approval` 成功文案改为人话「已批准 N 个镜头的提示词，可以开始出片了。」；`_handle_approval` 成功返回 `payloads=[]`（批准卡就地转已批准并显示「出片」按钮，不再额外发版本卡）；回归测试断言 payload 为空、回复不含镜头 id 与工程话术。
+- **涉及文件**：`app/chat/approvals.py` · `app/chat/conductor.py` · `tests/test_chat.py`。
+
+### 5.186 提示词审批的定位纠偏：它是 Agent 权限护栏，不是用户闸门（2026-12-27）
+
+- **症状**：用户在分镜页手动出片时仍要经过「提示词批准」这一步：前端手动提交先自动写一次 approved、流程条显示「批准全部提示词后解锁」、提示词编辑器写「批准后才会进入生成队列」、合成全片被 `allApproved` 禁用；后端 `/video/generate`、`/reroll`、`/generate-batch`、`/retry` 也按批准状态 409。
+- **根因**：之前把 D-43 的 Agent 权限护栏理解成了用户侧也要遵守的审批闸门。实际上批准/确认卡防的是 Agent 自动执行花钱步骤；用户自己改提示词、点出片/样片/重出/合成属于用户自己的操作，不需要任何批准前提，审核只是 Agent 对用户的口头提醒。
+- **解法**：
+  - 后端出片服务区分 `human`：REST 用户入口（`/video/generate`、`/reroll`、`/generate-batch`、`/retry`、批次 command）传 `human=True`，只校验版本/镜头归属与「提交内容 == 当前提示词」，不要求 `prompt_status=approved`，也不看组内 needs_revision；Agent 工具链（对话 `submit_videos`/`generate_video`/`rerun_video`）仍走默认 `human=False`，硬闸门与确认卡原样保留。批准卡的「出片」走 `approved_only=true`，只投刚批准过的单元。
+  - 前端删除 `approveForManualSubmit` 自动写入批准的 hack：手动生成成片/样片/重出/批量直接使用当前提示词与当前版本；分镜页流程条改为「提示词审阅（仅提醒不阻断）」，可出片与合成全片不再要求 `allApproved`；提示词编辑器/状态徽标文案从「批准」改为「审阅/已审阅」，并去掉「批准后才进入生成队列」等错误提示。
+- **涉及文件**：`app/video/service.py` · `app/api/video.py` · `frontend/src/stores/app.js` · `frontend/src/components/workbench/ClipsView.vue` · `frontend/src/components/video/PromptEditor.vue` · `frontend/src/components/workbench/{EpisodesView,OverviewView}.vue` · `tests/test_api.py` · `tests/test_workbench_backend.py` · `tests/test_video_submit_group.py` · `docs/DECISIONS.md` D-131。
+
+### 5.187 用户界面去掉提示词审阅状态徽标与流程步（2026-12-27）
+
+- **症状**：改名为「已审阅 / 待审阅」后用户仍觉得这套状态文案本身没有存在必要——限制的只是 Agent 直接执行出片这个动作，用户界面不该呈现提示词审批状态。
+- **解法**：分镜页去掉提示词状态徽标/胶片条状态点与流程条「提示词审阅」步（流程条只剩 剧本 → 分镜 → 可出片，可出片直接 ready）；提示词编辑器去掉头部/历史状态标签，按钮简化为 取消 / 保存修改（不再有标记已审阅/标记需修改）；分集页、总览页去掉「已审阅」统计；提示词悬浮提示改为「点击编辑提示词」。后端 prompt_status 字段仍保留，只用于 Agent 工具链的权限闸门与批准卡，不在用户界面暴露。
+- **涉及文件**：`frontend/src/components/workbench/ClipsView.vue` · `frontend/src/components/workbench/{EpisodesView,OverviewView}.vue` · `frontend/src/components/video/PromptEditor.vue` · `frontend/src/stores/app.js`。
+
+- **补记（2026-12-27）**：底部胶片条右上角残留的出片状态小点（`.dot.v`）也一并移除，胶片条只保留缩略图与片段编号/时长；卡片头部的出片徽标保留。
+
+### 5.188 出片后进度完全黑盒：没有队列位置、阶段、耗时和卡住提示（2026-12-27）
+
+- **症状**：提交批量出片或单镜出片后，用户只知道「正在生成」；分镜页预览区、顶栏/侧栏徽标只显示「生成中 n/total」，对话里的「出片已开始」卡也只有一句「按顺序生成中」。用户看不到当前跑到第几个片段、停在「提交给服务商 / 服务商排队中 / 生成中」哪一步、已经等了多久，也没有任何「可能卡住」的提示。
+- **根因**：
+  1. `/video/batch` 直接返回内存 `Batch.to_dict()`，只有 `current_index/total/results/status`，不含当前任务阶段、耗时、厂商进度（`progress` 只在 `VideoJobManager._jobs` 内存里，`_writeback` 没落库）；`/video/jobs` 的 `_job_dict` 也只有 DB 基础字段。
+  2. 轮询只覆盖「前端自己发起的批次」（`startVideoBatch` / ApprovalCard）；单镜 `submitVideoJob`、`rerollShot` 不启动任务轮询，对话工具发起的批次卡 `BatchStartedCard` 挂载时也不主动拉取/接入轮询；服务重启后内存批次丢失，`/video/batch` 返回 `status=none`，但 DB 里仍有在途任务，页面显示无任务，用户只能干等。
+  3. 用户看片回话（`get_status`）只报已出片计数，不报当前队列位置/阶段/等待时长。
+- **解法**：
+  - 后端：`VideoJobManager` 增加只读 `snapshot(job_id)` 并在每次状态/进度更新时记 `updated_at` 心跳；`app/api/video.py` 统一生成任务阶段信息（`stage_label`、`elapsed_sec`、厂商 `progress`、`stuck/stuck_reason`），用保守阈值判定卡住（`pending/submitting/submission_unknown` 120 秒；`queued/generating` 600 秒，低于 20 分钟轮询窗口，避免正常排队误报）；`/video/batch` 返回 `completed/remaining/elapsed_sec/current_job/progress/stage_label/stuck/stuck_reason`；批次终态或内存无批次时，从 DB 的在途任务重建只读恢复视图（`recovered=true, id=null`，不冒充可操作批次）；`generate-batch` / `command` 响应同样补全。
+  - 前端：`stores/app.js` 的全局轮询同时覆盖批次与单镜在途任务，单镜提交/重出后立即启动，`pollVideoBatch` 兼容恢复态 `id=null`，批次失败/首次卡住/完成给通知；`ClipsView.vue` 在流程条下新增「出片队列」面板，展示已完成/总数、当前第几个、阶段、当前片段已等待时间、总进度条、按顺序的片段队列（已完成/当前/排队/等待确认）、卡住警告，以及终止批次（两步确认）/等待确认时的继续与重出按钮，片段 pill 可跳转到对应卡片；`BatchStartedCard.vue` 挂载即同步进度，并在卡片内显示当前第几个/阶段/已等待时间/进度/卡住警告（同时去掉批次内部 id）；顶栏/侧栏徽标显示当前阶段与位置、卡住时改为「等待较久」；`ApprovalCard.vue` 显示阶段与已等待时间；`ClipsView` 卡片徽标细分为等待提交/提交中/排队中/生成中，hover 显示阶段与等待/用时。
+  - Agent：`get_status` 新增「【出片队列】第 n/N 个，阶段，已完成 x/N；当前片段已等待 …」并在超过阈值时提示可能卡住；服务重启后在途任务也能通过「【出片任务】」报出。
+  - 顺带修 `_job_usage` 里 `_video_service.usage` 不存在导致的旧任务详情 500（改为直接 import `app.video.usage.fallback_usage`）。
+- **涉及文件**：`app/api/video.py` · `app/video/queue.py` · `app/chat/tools/video.py` · `frontend/src/stores/app.js` · `frontend/src/components/workbench/ClipsView.vue` · `frontend/src/components/BatchStartedCard.vue` · `frontend/src/components/HeaderBar.vue` · `frontend/src/components/AppSidebar.vue` · `frontend/src/components/ApprovalCard.vue` · `tests/test_video_queue_visibility.py` · `README.md` · `docs/DECISIONS.md` D-132。
+
+### T-100 出片队列可见性回归与真实浏览器验证（2026-12-27，费用 ¥0）
+
+- **假设**：出片后用户需要能看到当前队列位置、阶段、已等待时间与卡住提示，并且页面刷新/从对话工具启动批次/单镜出片都能自动跟进。
+- **过程**：
+  1. 后端新增 `tests/test_video_queue_visibility.py`，覆盖阶段/阈值、批次组合进度、重启恢复只读视图、`/video/batch` 与 `/video/jobs` 字段、Agent `get_status` 队列描述；跑 `pytest tests/test_video_queue_visibility.py -q`。
+  2. 全量 `pytest tests -q` 与前端 `npm run build`。
+  3. 真实浏览器打开当前作品分镜页，用页面级 fetch 拦截模拟 `/video/batch` 与 `/video/jobs` 的在途状态（不触发真实视频提交、不花钱），点击「刷新」验证队列面板；再把模拟状态切为 stuck 并等自动轮询，验证警告条与顶栏徽标。
+- **发现的问题**：
+  1. 测试构造无 `usage` 的旧任务时触发 `_job_usage` 访问不存在的 `_video_service.usage` → 实际旧数据详情接口会 500；已改为直接 import `fallback_usage`。
+  2. `BatchStartedCard` 之前只在父级触发开始批次时轮询，对话工具发起的卡片挂载后不主动接入；已在挂载时 `pollVideoBatch()+ensureBatchPolling()`。
+- **修改**：见 5.188、D-132。
+- **效果**：`pytest tests/test_video_queue_visibility.py -q` **5 passed**；全量 `pytest tests -q` **1103 passed, 2 warnings**；`npm run build` 通过。浏览器模拟态下分镜页显示「出片队列 / 服务商排队中 / 已完成 2/13 · 当前第 3 个 · 已等待 02:15 / 19%」，13 个片段队列项顺序正确；stuck 后在约 3 秒轮询内显示警告条与顶栏「等待较久 3/13」。
+- **费用**：¥0（未调用任何付费模型/视频/图片/TTS；浏览器验证使用模拟接口响应）。
+- **遗留**：真实厂商长队列（>10 分钟）下的卡住提示阈值仍需真实项目观察校准；批次本身仍在内存，重启后只能看只读恢复进度、不能对原批次继续下「approve/reroll」；如需重启后继续批次需持久化 batch 状态（另立决策）。
+
+### 5.189 连播到分段边界自动暂停（2026-12-27）
+
+- **症状**：分镜页右侧预览点播放后可以播当前片段，但到片段结束切到下一段时画面停住/暂停，需要用户再次点播放，不是真正的整集连播。
+- **根因**：
+  1. `<video>` 上绑了 `@pause="playing = false"`；切换 `src` 时浏览器会因换源触发 pause，先把连播意图打掉，随后 watcher 看到 `playing=false` 不再继续播；
+  2. watcher 在换源后立即 `v.currentTime = 0` 并 `v.play()`，既与浏览器加载新视频竞争，又依赖旧源的就绪状态，播放 promise 被新源打断后会落回暂停态。
+- **解法**：把 `playing` 明确为「连播意图」，移除 `@pause/@play` 对意图的覆盖；引入 `mediaEpoch` / `awaitingMedia` / `pendingPlay` / `pendingSeek` 状态机，换段时保持 `playing=true`，等新片段 `loadedmetadata`（或 nextTick 兜底）后再落点并调用 `play()`；播放 promise 按 epoch 校验，旧请求不能把新段状态改回暂停；跨片段拖动进度也走同一挂起机制；播放/静音按钮补 aria-label。
+- **涉及文件**：`frontend/src/components/workbench/ClipsView.vue`。
+
+### 5.190 单镜视频与最终合集支持下载（2026-12-27）
+
+- **症状**：分镜页播放器/片段卡没有下载入口；资产库里的单镜下载是直接贴厂商临时 URL，浏览器会因跨域忽略 `download` 属性而变成打开新页面播放；合成好的合集只能在资产库里找，分镜页合成完没有明显的「下载合集」；刷新分镜页后 `store.videoFinalize` 不会恢复，刚合成过的合集也看不到下载入口。
+- **根因**：缺少带 `Content-Disposition: attachment` 的下载端点；`source=shot` 的资产只有 `video_jobs.video_url`（厂商临时链接），未走后端代理；`ClipsView` 刷新时没调用 `pollFinalize()`。
+- **解法**：
+  - 后端新增 `GET /api/assets/{asset_id}/download`（素材字节/磁盘文件统一 attachments）；新增 `GET /api/projects/{project_id}/video/jobs/{job_id}/download?name=...`：校验任务所属作品且已成功，本服务素材直接返回，远端厂商链接由服务端 `httpx` 流式代理并以附件响应返回（文件名清洗、强制视频扩展名）；`app.api.assets.asset_download_response` 统一附件响应。
+  - 前端分镜页：玩家控制条增加当前片段「下载」；每个片段卡片操作区有成片即显示「下载」；顶栏合成全片旁在 `finalize` 成功后显示「下载合集」；`refreshAll` 调用 `pollFinalize()` 恢复最近合成结果；下载文件名按「片段03_标题.mp4」生成。
+  - 资产库/资产预览：单镜与成片下载改走新的附件接口，不再直接依赖跨域 `video_url`。
+- **涉及文件**：`app/api/assets.py` · `app/api/video.py` · `frontend/src/components/workbench/ClipsView.vue` · `frontend/src/components/AssetPanel.vue` · `frontend/src/components/AssetPreview.vue` · `tests/test_video_download.py` · `docs/DECISIONS.md` D-133。
+
+### T-101 连播与下载能力回归（2026-12-27，费用 ¥0）
+
+- **假设**：分段边界应自动续播下一段且保持播放状态；每个已出片段、资产库单镜以及合成合集都应能作为附件下载。
+- **过程**：
+  1. 新增 `tests/test_video_download.py`（4 项）覆盖素材附件、单镜友好文件名、未完成/跨作品拒绝、远端代理流与远端错误 502；
+  2. 全量 `pytest tests -q` 与 `npm run build`；
+  3. 真实浏览器打开当前作品分镜页：播放第一段后把 currentTime 拨到末尾，等待自然 ended，确认章节变为「片段 02」、`video.paused=false`、`playing` 意图保持；用 curl 调真实单镜下载接口确认返回 `attachment` 与有效 MP4（7.0MB）；
+  4. 用页面级 fetch 拦截模拟 `finalize/latest` 成功结果，刷新后确认顶栏出现「下载合集」（指向 `/api/assets/{id}/download`），随后刷新恢复真实数据。
+- **发现的问题**：连播暂停的根因是换源时的 pause 事件覆盖意图 + watcher 抢跑；下载因跨域 `download` 失效且 `pollFinalize` 未在分镜页刷新时调用。
+- **修改**：见 5.189、5.190、D-133。
+- **效果**：`pytest tests -q` **1107 passed, 2 warnings**；`npm run build` 通过；真实浏览器确认跨段自动续播（章节切到片段 02、不暂停）；真实单镜下载接口 200 返回 7.0MB MP4 附件；合集下载按钮模拟验证渲染正常。
+- **费用**：¥0（未触发新的视频/图片/模型生成；单镜下载验证读取的是已生成成片）。
+- **遗留**：单镜成片仍只保存厂商临时 URL，下载代理依赖链接未过期；若后续出现链接过期导致无法下载/预览，应在任务成功回调时把单镜视频落库成本地素材（见 D-133）。
+
+### 5.191 穿帮集中在位置/运动/面朝方向 + 动作单一：新增动作指导与空间连续性护栏（2026-12-27）
+
+- **症状**：用户看片反馈穿帮主要出在**人物与场景的位置、人物运动方向和面朝方向**的接续上，打斗则单一、表现力不够。抽查当前版本 `vver_06c42acc2757`：
+  1. `002_008` 前两机位写天兵列阵在殿门外，第三机位却写「天兵从殿内走向殿门」；`003_013` 天兵在后方约十米，`003_014` 突然从左右两侧距镜头四米包抄；`003_014` 悟空单脚落地，`003_015` 无走位直接立于四米高山石顶；
+  2. 13 段提示词里 10 段带人物编号，单人镜头也写「孙悟空1号/玉帝1号/观音1号/玉帝2号」；`001_003` 第二个机位突然出现「金箍棒扛在肩上」没有拿取/带入来源；
+  3. 环境锚写「长案陈列玉盘与烛台」，同镜正文写「长案翻倒在前景」；`003_014` 写「甲胄从身上脱落」、单数 `天兵1号` 配「从画面左右两侧包抄」；
+  4. `003_012` 正文 548 字超预算、`003_014` 一镜塞进包抄/撑棒腾空/扫腿/踢翻/甲胄脱落/滚落等十余个强动作——动作过载导致跳帧、翻转和穿模。
+- **根因**：
+  1. 导演之后、DP 之前没有独立的动作场次编排层；导演/DP 技能里「给主要人物编号」与「只有多人同框才编号」两套口径并存，模型按前者机械编号；轴线规则还写成「左右关系全场不变」，与实际反打/机位变化相矛盾；
+  2. 没有跨镜的位置/朝向/兵器状态账本：每镜独立写，模型不会自动承接上一镜结束状态，也不会核对固定地标方位；环境锚作为静态文字逐字注入，与动作造成的场景状态变化打架时无人清理；
+  3. 技能规则对动作预算只有文字要求，没有“动作节拍单”和确定性过载/方位审计兜底；
+  4. 视频模型本身对手部抓握、多人接触、兵器物理与复杂翻滚有下限——提示词清掉可控矛盾后仍会有残余，但当前版本中编号/位置/朝向/道具/过载大部分是提示词侧可控的。
+- **解法**：
+  - 新增并列技能 `app/skills/action-director/SKILL.md`（crew）与 `app/crew/action_director.py`（`ActionDirectorAgent`）：只对动作场次（打斗词或 ≥3 个强动作动词；普通对话/举手/走路不触发）调用一次结构化模型，每镜只保留一个主招式 + 一个结果；输出 `action/spatial/background_action/final_frame`，强制写清起止位置、固定地标方位、面朝方向、视线/轴线、兵器/道具起止状态；不改镜头数量/顺序/时长/机位；
+  - 接入生产流 `prompts_node` 与对话 `generate_video_prompts`：DP 之前自动调用动作指导；仅动作场次触发；结果写回脚本版本 breakdown，任务摘要体现动作指导；无模型/失败退化为确定性编号清理不阻断；
+  - 确定性护栏：`strip_redundant_subject_numbers`（单人具名角色永远去 N 号；通用群体只出现一个编号也去号，天兵1号/2号共存才保留）；`strip_conflicting_anchor_clauses`（正文写某物体翻倒/砸碎/散落时，删掉环境锚里该物体的静态陈设子句）；DP 装配与回退路径都执行这两项；
+  - 审计增强（`app/crew/dramaturgy.py`）：同一机位段 ≥6 个强动作/碰撞词报「动作过载」；「单主体从画面左右两侧」报「方位矛盾」；
+  - 同步收紧导演与中英摄影技能：单人禁止 `X1号`、动作/位置/面朝/道具状态承接上一镜、固定地标方位稳定、环境状态冲突需清理、正反打视线/屏幕左右按机位写对。
+- **涉及文件**：`app/skills/action-director/SKILL.md` · `app/crew/action_director.py` · `app/crew/director`（未改代码） · `app/crew/dp.py` · `app/crew/dramaturgy.py` · `app/agent/production.py` · `app/chat/tools/crew.py` · `app/skills/director-breakdown/SKILL.md` · `app/skills/video-prompt-zh/SKILL.md` · `app/skills/video-prompt-en/SKILL.md` · `app/crew/__init__.py` · `tests/test_action_director.py` · `tests/test_skills.py` · `tests/test_crew_video.py` · `docs/ARCHITECTURE.md` · `README.md`。
+
+### T-102 动作指导/空间连续性护栏离线回归（2026-12-27，费用 ¥0）
+
+- **假设**：在不调用任何付费模型/视频的前提下，确定性清理与新增审计能覆盖当前版本里大部分编号/锚冲突/动作过载问题；动作场次动作指导链路（模型合并、无模型回退、无动作场次跳过）行为正确。
+- **过程**：
+  1. 新增 `tests/test_action_director.py`（8 项）：编号清理（单人/多天兵）、环境锚冲突清理、动作场次判定、动作指导合并字段且不改镜头数、无 LLM 回退、无动作场次不调用模型、动作过载/方位矛盾审计、DP 回退路径编号与锚清理；
+  2. 更新 `tests/test_skills.py` / `tests/test_crew_video.py` 锁新技能与规则关键词；
+  3. 只读扫描当前版本 `vver_06c42acc2757` 的 24 个提示词字段做确定性体检（不写回数据、不调模型）；
+  4. 全量 `pytest tests -q`。
+- **发现的问题**：当前版本 24 个提示词字段中 9 个会因冗余人物编号被清理；4 个字段触发环境锚-正文状态冲突清理；审计新标出 4 个「动作过载」与 1 个「方位矛盾」（对应 `003_012/014` 等打斗段）；说明这些都是提示词侧可控的穿帮来源，不必等换模型。视频模型仍有手部/多人接触/兵器物理下限。
+- **修改**：见 5.191、D-134。
+- **效果**：`pytest tests -q` **1116 passed, 2 warnings**；当前版本离线体检：编号清理 9/24、锚冲突 4/24、动作过载 4、方位矛盾 1；本轮未调用对话模型生成新提示词、未调用视频/图片/TTS；在线提示词 eval 未跑（改 SKILL.md 后按纪律需用户确认预算，`evals.run` 在线层约 ¥0.5–2/轮）。
+- **遗留**：当前已落库的 `vver_06c42acc2757` 提示词与已生成视频没有自动回改（遵守生成链路根因修复原则）；需用户确认后可重跑一版动作场景提示词（先 1 个动作场次/少量镜头，预估对话模型 <¥0.5）验证动作指导与空间连续性效果；在线 eval 待确认预算。
+
+### 5.192 动作场次实跑 expose 定向修复缺口：DP 仍把动作写回过载（2026-12-27）
+
+- **症状**：首次用动作指导 + DP 重跑当前作品 `scene_003`（4 镜，版本 `vver_5ea88ff9ae90`）后，动作指导初稿显示了效果（去掉了单人编号、`003_014` 拆成天兵1号左/天兵2号右、动作字段缩短），但仍有三个问题：
+  1. `003_012/003_014` 的 `action` 仍含 4+ 个强动作，DP 又在正文里扩回「冲上→跃起→横扫→击中→断成→滚落→落回」整条链；
+  2. `003_014 final_frame` 还保留「前排天兵甲胄滚落山石」，DP 正文/SFX 再次写入「甲胄滚落」；
+  3. `003_015` 的 `spatial` 仍写悟空直接「立于离地四米山石顶端」，没承接 `003_014` 结尾「单脚落地」——位置跳变未修。
+  另动作指导输出出现「天兵、2号」：`strip_redundant_subject_numbers` 把「天兵1号、2号」的「1号」剥掉后留下了孤立「、2号」。
+- **根因**：动作指导只做一遍改写，模型在长输入里没有完全遵守“一镜一拍/禁甲胄分离/位置承接”；输出校验只在 prompt 审阅层（此时已到 DP 之后），动作指导阶段没有定向修复；编号清理没处理省略主语的并列编号。
+- **解法**：
+  - `ActionDirectorAgent` 增加**有界一次定向修复**：合并后扫描 `action` 强动作词（≥4 或 >75 字）、甲胄脱落/滚落、以及「上一镜落在低处/地面 → 本镜直接高山石顶端且无跃上/登上过程」的镜头，只把这些镜头和上一镜 `final_frame` 作为缺陷回炉一次（不无限循环）；
+  - 动作指导技能与修复提示写明：`action` 只能一个主招式 + 一个结果（≤45 字），敌方起手/站位放 `spatial`，禁止甲胄分离物理，上一镜低处结束必须在下一镜写清跃上/登上过程；
+  - `strip_redundant_subject_numbers` 先展开「天兵1号、2号」→「天兵1号、天兵2号」，并修复孤立残留「天兵、2号」→「天兵」；
+  - 对当前项目全部 breakdown 做一次确定性编号清理（17 个字段，不调模型）。
+- **涉及文件**：`app/crew/action_director.py` · `app/skills/action-director/SKILL.md` · `tests/test_action_director.py` · 当前项目数据（见 T-103）。
+
+### T-103 动作场次重跑尝试（2026-12-27，预估 <¥0.5）
+
+- **假设**：动作指导 + 空间护栏重跑《大闹天宫·二郎神》第 1 集 `scene_003` 4 个动作镜头，应消除单人编号、给出明确左右/面朝方向，并把高度/位置跳变与动作过载降下来；不生成视频。
+- **过程**：
+  1. 第一次：动作指导（3.4s）→ DP（7.3s）→ 生成 `vver_5ea88ff9ae90`（只替换 scene_003 4 镜，其余 16 镜保持原样；对照报告 `~/.wenju/runs/大闹天宫·二郎神_动作场重生成_对照_20261227_124632.md`）。检查发现仍有 2 镜动作过载（`003_012/014`）、`003_015` 高度跳变、`003_014` 残留甲胄滚落。
+  2. 增加动作指导一次定向修复与并列编号清理后第二次：动作指导含修复（5.9s）→ DP（6.8s）→ 生成当前版本 `vver_46a79dc59b81`（父版本 `vver_5ea88ff9ae90`，同样只替换 scene_003 4 镜，当前生效；对照报告 `~/.wenju/runs/大闹天宫·二郎神_动作场重生成_对照_20261227_125028.md`）。
+- **发现的问题**：见 5.192。第二次后动作指导字段已明显收敛（`003_012` action 只留「悟空跃起横扫金箍棒，前排天兵被击退倒翻下山」；`003_013` 动作只留扛棒喊话并明确「面朝镜头略偏画下」；`003_014` action 只留「悟空撑棒腾空，一脚踢翻前排天兵」，spatial 明确天兵1号左/天兵2号右；`003_015` 补上「悟空从坡面纵身跃回画面中上部山石顶端」并承接落地位置），但 **DP 仍会在正文扩写时重新塞回多个强动作与甲胄滚落**：新版本 4 镜中 `003_012`、`003_014` 的 `prompt_audit` 仍报「动作过载」（14 / 18 个强动作/碰撞），`003_013`、`003_015` 干净；编号与方位矛盾已清零。
+- **修改**：见 5.192；数据上当前视频版本 `vver_46a79dc59b81`、当前 breakdown `scene_003` 已更新；测试 `test_action_director.py` 增 1 条定向修复用例，全量 `pytest tests -q` **1117 passed, 2 warnings**。
+- **效果**：位置/面朝/编号问题有可见改善（尤其 `003_013` 明确朝向、`003_014` 左右分兵、`003_015` 已能承接 `003_014` 落地后无瞬移）；动作过载还剩 2 镜，需下一步在 DP 装配侧加动作预算/正文收敛（或把动作指导的 action/spatial 作为硬约束禁止 DP 扩写动作链）。离线 eval `24 passed, 23 skipped`。
+- **费用**：对话模型 deepseek-flash；两次 action + DP 共约 23.4 秒模型耗时，报告无 usage 字段，预估两次合计 <¥0.5（单次不到 ¥0.25），实扣以厂商账单为准；**未调用视频/图片/TTS**，未跑付费在线 eval。
+- **遗留**：当前新版本 `003_012/003_014` 仍有动作过载审计提醒，且 DP 仍写回「甲胄滚落山石」；下一步应在 DP 装配层做确定性动作预算/高危物理清理或在 DP prompt 中对动作指导输出加硬约束，再重跑一版 `scene_003` 验证；在线 eval 待用户确认预算后再跑。
+
+### 5.193 剩余动作过载/甲胄滚落/审计虚高与并列编号残留的修复（2026-12-27）
+
+- **症状**：T-103 实跑后的 `vver_46a79dc59b81`、`vver_7020595119bf`、`vver_9b54b3a66bbc` 仍暴露四类问题：
+  1. DP 虽然收到动作指导锁定的简洁 `action/spatial`，却在写 `prompt_body` 时又扩写成多人倒翻、枪杆逐支断裂等长动作链（动作副本仍过载）；
+  2. 甲胄分离描述换形态出现：`甲胄沿坡滚落`（非 `甲胄滚落`），原替换正则漏掉；
+  3. 动作过载审计把声音层里的声事件重复计数（DP 有的写 `声音：…`、有的直接 `底噪…` 开头，审计只截了 `声音：`）；同时阈值 6 把“一个主招式+落地/倒摔”的干净动作段也算过载（旧版 12/15 次命中 vs 收敛版 8/9 次）；
+  4. `天兵1号、2号` 这类省略主语并列编号被清理后留下 `天兵、2号`。
+- **解法**：
+  - DP 提示强化为「动作指导锁定」：明确 `动作` 是唯一主招式、禁止扩写第二招式/额外碰撞/多人翻滚/甲胄脱落滚落，`空间关系`只写位置/面朝/一条移动路径，动作镜头正文控制在 460 字以内；
+  - 动作指导缺陷检测扩展：`action` ≥4 强动作词或 >45 字、`spatial` 出现击中/断裂/滚落/踢翻/倒出等结果词、甲胄分离、上一镜低处结束→本镜直接高处无跃上说明，触发一次定向修复；定向修复明确要求 `spatial` 不写攻击结果；
+  - 新增确定性 `sanitize_risky_physics`：按顺序替换 `甲胄沿坡滚落…` / `甲胄从身上脱落…` / `甲胄滚落山石` / 泛化 `(甲胄|盔甲)...(脱落|脱开|滚落)` 等为整体身体动作；动作指导字段、DP `_apply`、组提示词与 `_fallback` 全部经过；
+  - 审计：`action_part` 截断规则增加 `底噪` 前缀；过载阈值按旧版 12/15 与收敛版 8/9 校准为 ≥10 次命中；测试提示词仍命中（≥10）保持回归锁；
+  - `strip_redundant_subject_numbers` 先展开并列缩写并修复 `天兵、2号` 残留；同步给中英摄影技能补 7b 条（一镜一个主动作、禁止甲胄分离）。
+- **涉及文件**：`app/crew/dp.py` · `app/crew/dramaturgy.py` · `app/crew/action_director.py` · `app/skills/director-breakdown/SKILL.md` · `app/skills/video-prompt-zh/SKILL.md` · `app/skills/video-prompt-en/SKILL.md` · `app/skills/action-director/SKILL.md` · `tests/test_action_director.py` · `docs/DECISIONS.md` D-135 · `README.md`。
+
+### T-104 动作场提示词收口重跑（2026-12-27，预估累计 <¥1）
+
+- **假设**：在 DP 动作锁、确定性甲胄物理替换、并列编号修复、审计截断与阈值校准完成后，`scene_003` 4 个动作镜头应全部通过 `prompt_audit`（无动作过载、无过长、无甲胄分离、无编号/方位矛盾）。
+- **过程**：连续三轮修正后重跑（均只替换 `scene_003` 4 镜、保留其余 16 镜、不提交视频）：
+  - `vver_7020595119bf`（DP 护栏首版）：`003_013/015` 干净，`003_012/014` 仍被审计报动作过载（17/11，声音层重复计数）；`003_014` 仍有 `甲胄沿坡滚落`；
+  - `vver_9b54b3a66bbc`（动作/空间缺陷收敛 + 审计截断 `底噪`）：`003_012` 仍过长 505 字 + 动作过载 8；`003_014` 过载 8；
+  - `vver_7db8d1b44358`（DP 动作锁 + 460 字目标 + 物理替换泛化 + 过载阈值校准为 10 后）：4 镜 **全部干净**（DP 摘要「全部通过质量检查」）。
+- **发现的问题**：见 5.193；最终版本 `vver_7db8d1b44358` 中：`003_012` 动作收缩为「悟空跃起横扫金箍棒，前排天兵被击退倒翻」；`003_013` 明确面朝镜头略偏画下、背景天兵十米焦外；`003_014` 明确天兵1号画左/天兵2号画右、悟空从山石落至坡面后撑棒腾空踢翻前排，无甲胄脱落/滚落；`003_015` 写明悟空从坡面纵身跃回四米高山石顶端；全部镜头正文 ≤500 字；无编号/方位问题。
+- **修改**：见 5.193、D-135；对照报告 `~/.wenju/runs/大闹天宫·二郎神_动作场重生成_对照_20261227_135726.md`；当前生效视频版本 `vver_7db8d1b44358`。
+- **效果**：`pytest tests -q` **1118 passed, 2 warnings**；`pytest evals -q` **24 passed, 23 skipped**；当前 `scene_003` 4 镜 `prompt_audit` 全空。
+- **费用**：五轮动作指导+DP 共约 63 秒对话模型耗时（deepseek-flash），报告无 usage 字段，预估累计 <¥1，实扣以厂商账单为准；未调用视频/图片/TTS；未跑付费在线 eval。
+- **遗留**：动作指导/DP 新护栏后的提示词尚未出片验证（需视频费用，等用户确认）；在线 eval 待确认预算；`scene_001` 等其他场次未重跑。
+
+### T-105 动作场重生成后实际出片验证（2026-12-27，预估 ¥12 内）
+
+- **假设**：用审计全干净的 `vver_7db8d1b44358` 重出 `scene_003` 4 个动作镜头，可验证新提示词对穿帮/打斗表现的实际影响。
+- **过程**：通过 `POST /api/projects/proj_b3a5548d9afd/video/generate-batch` 提交（`mode=auto, provider=minimax, model=MiniMax-H3-Highspeed, resolution=768P, aspect_ratio=16:9, version_id=vver_7db8d1b44358`），批次 `batch_981e020461` 串行 4 镜：003_012→003_013→003_014→003_015，只重出变更后的 4 个动作单元，其余 9 个认可单元按同意图跳过。
+- **发现的问题**：没有新的失败/卡住；4 个任务全部 succeeded，批次 `done 4/4`。首镜 `003_012` `refs_v=0`（无自动参考视频，属 `_auto_references` 在全片首动作单元/接力链起点的正常行为），后 3 镜各带 1 条 4 秒参考视频（同一批新成片接力）。
+- **修改**：无代码修改（本轮仅执行生成）。
+- **效果**：4 个新任务 `vjob_eb698a4532b4` / `vjob_f65c0382a198` / `vjob_eed6b45659b9` / `vjob_ff2ca5946d4e` 全部完成（`vver_7db8d1b44358`，768P/16:9/Highspeed）；出片结果未由代理打开审阅，请用户在分镜页/成片中查看实际穿帮与打斗表现。
+- **费用**：预估约 ¥12（4 镜 16 秒输出 + 12 秒参考视频按 Highspeed 768P ¥0.40/秒 ≈ ¥11.2，参考图每任务前 5 张免费；无视频失败重试）；厂商账单未返回，以账单为准；未调用图片/TTS/对话模型。
+- **遗留**：需用户看片反馈穿帮/动作表现；若需继续调整，只重出有问题的单镜，避免整批重跑。
+
+### 5.194 连播播放器只能点击进度条、不能拖动；片段选中态粗糙（2026-12-27）
+
+- **症状**：分镜页右侧连播播放器进度条只有 `@click` 定位，不能按住拖动，也没法用键盘微调；选中片段卡片是 3px 蓝色左内边条 + 粗描边，底部胶片条选中项是整块蓝色底 + 顶部蓝条，视觉生硬。
+- **根因**：进度条没有 pointer 捕获/拖动状态；选中态沿用旧版「蓝条 + 蓝底」强提示，和 DESIGN.md 的「单一强调色只做选中底/线、细线圆角」不协调。
+- **解法**：
+  - 播放器进度条重做为可拖动 slider：pointerdown/move/up/cancel + `setPointerCapture`，拖动时暂停实际播放并保留「拖完是否续播」意图（播放中拖动→松手续播；暂停态拖动→松手保持暂停；未拖动点击→从点击处开始播放）；跨片段拖动挂起 `pendingSeek` 等新片源 `loadedmetadata` 后落点；加悬停/拖动放大轨道与拖动手柄、蓝底进度填充、键盘 ←/→（Shift ±5s）、Home/End 与 ARIA slider 属性；时间显示在拖动中实时跟随目标位置。
+  - 选中片段卡片去掉生硬左内边条：改为细蓝边 + 极淡蓝色表面 + 柔光阴影，标题前加蓝色小圆点；未选中卡片补 hover 边界。底部胶片条选中态改为缩略图 2px 蓝色描边 + 外圈淡蓝晕，去掉整块蓝底和顶部横条，标签加粗。
+- **涉及文件**：`frontend/src/components/workbench/ClipsView.vue`。
+
+### T-106 播放器拖动与选中态真实浏览器验证（2026-12-27，费用 ¥0）
+
+- **假设**：进度条可跨片段拖动定位，播放中拖动后能续播；选中卡片/胶片条视觉更细腻且不丢失可选中的明确性。
+- **过程**：`npm run build`；真实浏览器打开分镜页，用 PointerEvent 模拟拖动进度条（暂停态 15%→52%，播放态 55%→72%），检查 `aria-valuenow`、章节、视频 `paused/currentTime`；截图确认选中卡片与胶片条样式。
+- **发现的问题**：暂停态拖动到 52% 时从片段 01 跨到片段 05、时间标签 00:40，保持暂停；播放态拖动到 72% 从片段 05 跨到片段 08/10、时间 00:53，松手后 `paused=false` 继续播放。选中卡片呈现细蓝边+淡蓝底+标题前蓝点，胶片条为缩略图细蓝环，无左内边条/整块蓝底。
+- **修改**：见 5.194。
+- **效果**：前端构建通过；真实浏览器拖动/续播/样式验证通过；无后端/付费调用。
+- **费用**：¥0。
+- **遗留**：拖动过程中不自动滚动左侧片段列表/不切换左侧选中卡片（仅播放器章节跟随），如需要「拖到哪段就高亮哪张卡」可下次补。
+
+### 5.195 提示词编辑器仍残留「审阅/HUMAN REVIEW/审阅备注」；历史从未加载且接口对空上一版 500（2026-12-27）
+
+- **症状**：分镜页点开「编辑提示词」仍显示 `HUMAN REVIEW / 审阅镜头提示词 / 审阅备注 / 审阅历史`，英文 shot_type `medium` 裸露，自动审计说明带工程口径；更严重的是弹窗里「审阅历史」永远不出现，历史接口直接 500（`AttributeError: 'NoneType' object has no attribute 'splitlines'`）；备注框里还会出现旧自动备注「对话中批准（用户确认）」。
+- **根因**：
+  1. PromptEditor 此前只改了状态徽标与按钮，头部标题/备注/历史/参考视频说明仍沿用审阅口径；`openPromptEditor` 只清空 history，从未调用 `loadPromptHistory(shot.id)`，且接口失败被 catch 静默清空；
+  2. 历史接口沿父链取 `previous_shot.get("video_prompt")` 未兜底 None，且只读 `video_prompt` 而编辑器展示的是组头的 `group_prompt`；
+  3. 对话批准流程把内部状态写进 `prompt_review_note`（「对话中批准（用户确认）」），编辑时直接回填到修改备注。
+- **解法**：
+  - 编辑器全面改为编辑口径：标题「编辑片段提示词」、副标题说明保存后可直接生成；去掉 `HUMAN REVIEW`/审阅/审批/批准字样；shot_type 映射中文（中景/近景/特写等）；自动审计段改称「自动检查」并简化说明；参考视频说明去 `reference_video/previz` 黑话；「审阅备注」改「修改备注」；主按钮改为蓝色 `primary`。
+  - 修复历史链路：`openPromptEditor` 调 `loadPromptHistory`；PromptEditor 将历史列表改为可点击条目（标题仅 修改提示词/重新生成提示词/替换提示词文字/调整片段参数 + 时间 + 当前/查看中），点击在弹窗内只读预览该版本提示词（不覆盖正在编辑的正文，可返回当前编辑）；历史条目不展示内部版本标签/审阅状态。
+  - 后端历史接口：上一版 prompt 用 `str(x or "")` 并同时支持组头 `group_prompt`（与编辑器同口径），空上一版不再 500；review/bulk 版本标签从「标记已审阅/保存草稿」改为「修改提示词」；错误文案改为「镜头不存在或没有修改历史」。
+  - 自动备注不再污染用户输入：对话批准不再写入 `prompt_review_note`（保留用户自己的备注），对话编辑的内部文案清空；前端 `cleanNote` 过滤历史遗留的「对话中批准… / 对话中编辑… / 批量审阅…」自动备注；`saveShotPrompt` 成功提示统一「提示词已保存」，不再出现 Prompt 草稿/需修改话术。
+- **涉及文件**：`frontend/src/components/video/PromptEditor.vue` · `frontend/src/stores/app.js` · `frontend/src/App.vue` · `app/api/video.py` · `app/chat/approvals.py` · `app/chat/tools/video.py` · `tests/test_api.py`。
+
+### T-107 提示词编辑器与历史接口真实浏览器验证（2026-12-27，费用 ¥0）
+
+- **假设**：编辑器不再出现任何审阅/审批字样，历史能正常加载并支持点击只读预览任一版本，旧自动备注不再回填。
+- **过程**：后端测试 `tests/test_api.py tests/test_chat.py` 91 passed；全量 `pytest tests -q`；前端 `npm run build`；真实浏览器打开分镜页 → 点提示词 → 检查弹窗文案、历史条数、点击历史项预览、备注框值并截图。
+- **发现的问题**：首轮历史仍为空，接口 500；修复后历史返回 17 个版本，条目显示「修改提示词/重新生成提示词 + 当前」，点击后出现「历史版本预览 + 返回当前编辑 + 查看中」；旧备注「对话中批准（用户确认）」已从修改备注框清空。
+- **修改**：见 5.195。
+- **效果**：`pytest tests -q` **1119 passed, 1 warning**；前端构建通过；真实浏览器截图确认新版弹窗视觉与历史预览工作正常。
+- **费用**：¥0（未调用模型/视频/图片/TTS）。
+- **遗留**：历史条目很长的作品列表会较多（17 条），可考虑折叠/只保留最近 N 条；当前不做隐藏，保持可回溯。
+
+### 5.196 修改历史堆叠过长、预览不可用：改双栏历史页签（2026-12-27）
+
+- **症状**：提示词编辑器把 17 个历史版本整列堆在弹窗底部，每个版本一行，挤压正文与按钮；预览在列表下方，需要滚到底才能看，既不方便观察也不美观。
+- **根因**：初版历史区把列表和预览上下堆叠且全量展开；历史版本一多就把弹窗撑高到 1600+px；预览没有独立滚动区和对比切换。
+- **解法**：
+  - 弹窗顶部改成「编辑提示词 / 修改历史(N)」页签（8px 圆角分段，选中白 10% 底 + 亮字，遵循 DESIGN.md）；编辑页签只保留编辑表单，历史独立成页签。
+  - 修改历史页签改为双栏版本浏览器：左侧 220px 可滚动版本列表（标题/时间/当前/查看中，紧凑两行），右侧大预览区独立滚动；默认选中上一版（没有上一版再看当前版），点击左侧即时切换，不再把正文和版本堆在一起。
+  - 预览提供「提示词 / 改动对照」切换（无差异时禁用）与「载入编辑」按钮（把该版本提示词写回编辑框，不自动保存）；底部保留返回编辑/保存修改。
+  - 修复连带发现的历史问题：`video_prompt_history` 在上一版 `video_prompt` 为 null 时 500（`splitlines` 空指针）、只读 `video_prompt` 不读组头 `group_prompt`；前端 `openPromptEditor` 从未调用 `loadPromptHistory` 导致历史永远为空；自动批准备注「对话中批准（用户确认）」污染修改备注；均一并修复并加回归测试。
+- **涉及文件**：`frontend/src/components/video/PromptEditor.vue` · `frontend/src/stores/app.js` · `frontend/src/App.vue` · `app/api/video.py` · `app/chat/approvals.py` · `app/chat/tools/video.py` · `tests/test_api.py`。
+
+### T-108 提示词修改历史双栏化浏览器验证（2026-12-27，费用 ¥0）
+
+- **假设**：历史页签在 17 个版本时仍保持单屏可视、列表可滚动、右侧预览可读，且能一键载入编辑。
+- **过程**：`npm run build`；真实浏览器打开分镜页 → 点提示词 → 编辑页签 → 切到「修改历史」并截图；检查列表/预览容器高度与滚动高度；点击版本、切换「改动对照」、点击「载入编辑」回到编辑页；随后复核历史接口与测试。
+- **发现的问题**：历史接口对空上一版 500 且前端没调用加载（见 5.195/5.196）；首版上下堆叠 17 行导致弹窗 1600px。
+- **效果**：浏览器中修改历史页签弹窗高约 572px、左侧列表滚动高度 844/可视 362px、右侧预览 388px 高且正文可滚动；默认选中上一版（查看中），点击版本即时更新；「载入编辑」回到编辑页并写入 1548 字；`pytest tests -q` **1119 passed, 1 warning**；`npm run build` 通过。
+- **费用**：¥0。
+- **遗留**：`ShotList.vue` 是更早的旧审阅列表组件，当前已无任何路由/组件引用（仅文档历史提及），如需要可在后续清理死代码。

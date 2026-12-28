@@ -3426,6 +3426,8 @@ D-74（分镜页出片流程闸门）· `app/chat/tools/confirm.py` ·
 
 ## D-125 提示词批准闸门分层：Agent 工具链走确认卡，用户手动出片自动批准（2026-12-26）
 
+> 注：D-131 已取代本条的「用户手动出片自动批准」做法——用户手动路径不再要求批准、也不自动写批准；审批仅作 Agent 权限护栏。
+
 **背景**：用户反馈工作台分镜页在提示词未批准时所有出片按钮都禁用，手动点击也操作不了；确认卡本该是 Agent 环节防止模型越权花钱的，不该拦住用户自己。
 
 **选项**：① 保持现状（所有出片都要先手动点「批准并解锁出片」）；② 完全拆掉批准闸门；③ 分层：Agent 工具链继续走 D-43 确认卡与 service fail-closed；用户在工作台手动点生成样片/生成成片/重出时，前端先把当前看到的提示词自动批准（沿用既有审阅接口生成新版本），再提交，两步确认仍保留。
@@ -3487,3 +3489,97 @@ D-74（分镜页出片流程闸门）· `app/chat/tools/confirm.py` ·
 **什么时候该推翻**：若对账把镜头光线改得语义生硬（例如把「窗边剪影」改成「台灯剪影」），改为只回吐告警让美术重写；若厂商支持 <4 秒单镜，去掉时长地板。
 
 **相关**：`app/crew/lighting.py` · `app/crew/director.py` · `app/agent/production.py` · `app/chat/tools/crew.py` · `evals/runner.py` · `evals/assertions.py` · `tests/test_director_guard.py` · `docs/DEVELOPMENT.md` 5.181 / T-97。
+
+## D-130 出片意图下的提示词批准确认卡直接弹出，不再先文字征询一轮（2026-12-27）
+
+**背景**：用户问「可以开始生成视频了吗」，Agent 先文字问「要我发起批准请求吗」，用户答「要」后才弹卡，再点确认——确认卡本身就是用户确认动作，多一轮文字往返属于弯弯绕绕。
+
+**决定**：Agent 检测到用户有出片意图且当前镜头提示词有待审项时，同一轮直接调用 `approve_video_prompts` 生成对话确认卡，文字回复压缩为一两句（还差提示词批准、确认卡已弹出、点确认后出片）。用户只是问进度/状态时不发卡；D-43 硬闸门与确认后才写 approved 的语义不变。
+
+**理由**：发卡不等于批准，只是把用户确认动作提前到同一轮；真正的花钱决定仍由用户点卡产生，既安全又省掉一轮往返。
+
+**什么时候该推翻**：若用户反馈「我只是问问能不能出片，不想被直接弹卡」，则把直接发卡限定为用户明确出片指令（「开始生成 / 出片 / 帮我出」）而纯疑问句只报状态。
+
+**相关**：D-43 · `app/chat/conductor.py` · `app/chat/tools/video.py` · `app/skills/production-delivery/SKILL.md` · `docs/DEVELOPMENT.md` 5.184。
+
+## D-131 提示词审批仅作 Agent 权限护栏：用户手动路径不再要求批准或自动写批准（2026-12-27）
+
+**背景**：D-125 把手动出片做成了「先自动批准再提交」，仍把审批当成用户的必经步骤。用户明确：批准/不批准是给 Agent 设计的权限防护栏（防止 Agent 自动执行花钱步骤、越权提交），这个限制对用户不存在；审核提示词只是 Agent 对用户的口头提醒，用户可以直接改提示词、自行出片。
+
+**决定**：
+- 用户手动 REST 路径（`/video/generate`、`/reroll`、`/video/jobs/{id}/retry`、`/video/generate-batch`、batch command）传 `human=True`：只校验版本/镜头归属与提交 prompt 等于当前 prompt；不要求 `prompt_status=approved`，不因 `needs_revision` 拦；`/video/generate-batch` 新增 `approved_only` 仅给批准卡「出片」按钮使用。
+- Agent 工具链（`submit_videos` / `generate_video` / `rerun_video` 等）继续 `human=False`：D-43 硬闸门、批准确认卡、等值校验、组内需修改拒发全部不变。
+- 前端删除 `approveForManualSubmit`；手动生成/样片/重出/批量直接用当前提示词与当前版本；分镜页流程条中「提示词批准」改为「提示词审阅（仅提醒不阻断）」，可出片/合成全片不再依赖全部 approved；提示词编辑器按钮改「保存并标记已审阅」，状态文案改「已审阅/待审阅」。
+
+**理由**：用户是产品的所有者，手动点击并完成两步确认已经是明确意图；审批状态只用来约束模型不能自作主张发起付费动作。把 Agent 护栏做在服务层默认路径（human=False），用户路径显式 human=True，能同时保证安全与不挡自己人。
+
+**什么时候该推翻**：若开放无鉴权的远程 REST 调用，应把 `human=True` 改为需要本机/会话认证，而不是退回到拦住手动 UI；若用户希望手动出片前强制看审计提醒，可在前端做软提示而不写批准状态。
+
+**相关**：D-43 · D-125（其自动批准做法被本决策取代） · `app/video/service.py` · `app/api/video.py` · `frontend/src/stores/app.js` · `frontend/src/components/workbench/ClipsView.vue` · `frontend/src/components/video/PromptEditor.vue` · `docs/DEVELOPMENT.md` 5.186。
+
+## D-132 出片队列可见性：API 聚合实时阶段 + 保守卡住阈值 + 重启只读恢复（2026-12-27）
+
+**背景**：用户反馈调用视频生成接口后完全黑盒：不知道队列到哪里、当前片段在提交/排队/生成哪一步、等了多久、有没有卡住。现状只有内存批次的基础计数和简单徽标；厂商进度只在队列内存态里，单镜任务和对话启动的批次甚至没有完整轮询。
+
+**选项**：
+- A. 新增数据库列持久化 progress/heartbeat 与批次表，重启也能续跑批次；
+- B. 不改表结构：API 层把 DB 任务状态 + 队列内存快照拼成只读视图，批次内存态仍保持轻量；重启后从 DB 在途任务重建只读进度；
+- C. 只在前端按时间猜进度，不补后端字段。
+
+**决定**：选 B。`VideoJobManager` 暴露 `snapshot(job_id)` 与 `updated_at`；`/video/batch` / `/video/jobs` / `generate-batch` / `command` 统一返回 `stage_label`、`elapsed_sec`、厂商 `progress`、`stuck/stuck_reason`、`completed/remaining`；卡住判定用保守阈值（提交前状态 120 秒，厂商排队/生成 600 秒）；内存批次不存在但有在途任务时返回 `recovered=true, id=null` 的只读视图；前端统一轮询批次+单镜任务并新增分镜页队列面板与更完整的对话卡/徽标；Agent `get_status` 同步输出队列位置、阶段和等待时间。
+
+**理由**：不改表/不引入迁移风险，就能立即覆盖用户最需要的「现在到哪、等多久、是否卡住」；阈值远低于 20 分钟轮询窗口，正常排队不误报；重启后即使批次不可命令，也能看见在途任务而非误以为丢失；继续/终止等写操作仍保留在内存批次上，避免伪造可操作状态。
+
+**什么时候该推翻**：若真实长队列经常超过 10 分钟被误报卡住，应提高阈值或改读厂商侧队列位置/剩余时间；若用户需要服务重启后继续/恢复原批次（而不仅是查看进度），应改为持久化 Batch 表与逐镜状态（选项 A）。
+
+**相关**：`app/api/video.py` · `app/video/queue.py` · `app/chat/tools/video.py` · `frontend/src/stores/app.js` · `frontend/src/components/workbench/ClipsView.vue` · `frontend/src/components/BatchStartedCard.vue` · `tests/test_video_queue_visibility.py` · `docs/DEVELOPMENT.md` 5.188 / T-100。
+
+## D-133 视频下载走服务端附件代理，不依赖浏览器直链 download（2026-12-27）
+
+**背景**：单镜视频的 `video_url` 多为厂商临时链接，跨域直链上 `download` 属性会被浏览器忽略（变成打开/播放）；成片合集则在 `media_assets` 中已有字节本体但没有统一的附件下载入口。用户要求单镜视频和最终合集都能直接下载。
+
+**选项**：
+- A. 前端继续用 `<a href=video_url download>`，靠厂商响应头碰运气；
+- B. 服务端提供附件下载端点：本服务素材直接按字节/磁盘返回，厂商临时链接由后端流式代理并强制 `Content-Disposition: attachment`；
+- C. 每次生成成功后立刻把所有单镜视频下载入库（media_assets）再提供下载。
+
+**决定**：选 B。新增 `GET /api/assets/{asset_id}/download` 与 `GET /api/projects/{project_id}/video/jobs/{job_id}/download?name=...`；任务下载校验作品归属与成功状态，文件名由前端按片段序号/标题传入并由后端清洗；前端播放器、片段卡、顶栏合集、资产库与资产预览统一使用附件入口；分镜页刷新时恢复最近 `finalize` 结果以展示「下载合集」。
+
+**理由**：B 不新增表/不复制大文件，立即解决跨域下载失效和临时链接问题；对已入库的成片（finalize）直接用本服务字节响应；下载文件名对用户可读且不暴露内部 shot id。
+
+**什么时候该推翻**：若厂商链接有效期不足以支撑事后下载/预览，或用户需要离线保存全部单镜成片，应改为选项 C：在任务成功回调时下载单镜视频落库为 `source='shot'` 的 `media_assets`（并保留旧链接兼容）。
+
+**相关**：`app/api/assets.py` · `app/api/video.py` · `frontend/src/components/workbench/ClipsView.vue` · `frontend/src/components/AssetPanel.vue` · `frontend/src/components/AssetPreview.vue` · `tests/test_video_download.py` · `docs/DEVELOPMENT.md` 5.190 / T-101。
+
+## D-134 动作指导作为并列剧组技能并在 DP 前自动介入；穿帮优先修提示词侧空间/朝向/道具连续性（2026-12-27）
+
+**背景**：出片复盘显示穿帮主要集中在人物-场景位置、移动方向和面朝方向的跨镜接续（单人编号导致分身、上一镜殿外下一镜殿内、十米外突变为两侧四米包抄、落地后瞬移山顶、金箍棒凭空出现、锚写长案陈列正文写长案翻倒），同时动作镜头塞入整场打斗摘要导致打斗单一/穿模。用户要求设计动作导演/动作指导 skill 与导演/DP 并列，并判断穿帮是模型还是提示词问题。
+
+**选项**：
+- A. 把动作规则继续塞进导演或 DP 提示词（零新增模型调用，但导演/DP 上下文已超载，且没有全局动作/位置账本）；
+- B. 新增并列 `action-director` skill + `ActionDirectorAgent`，仅在动作场次于 DP 前自动调用；同时加确定性编号/锚冲突清理与动作过载/方位矛盾审计；
+- C. 不做提示词侧改动，直接换更强视频模型或等模型能力提升。
+
+**决定**：选 B。新增 `app/skills/action-director/SKILL.md`（crew）与 `app/crew/action_director.py`，由 `production.prompts_node` 与对话 `generate_video_prompts` 在 DP 前自动调用，只处理动作场次、只改 `action/spatial/background_action/final_frame` 并写回 breakdown。确定性护栏：`strip_redundant_subject_numbers`、`strip_conflicting_anchor_clauses` 在动作指导与 DP 装配/回退层兜底；`dramaturgy.audit_video_prompt` 增「动作过载」「方位矛盾」审计。导演与中英 DP 技能同步修订编号/朝向/轴线/道具连续性口径。
+
+**理由**：当前穿帮里编号、锚-正文冲突、位置/朝向无交接、动作过载都有明确提示词证据，确定性清理立刻可减少；视频模型对手部/多人物理/复杂翻滚仍有能力下限，不能承诺清零。独立动作指导让动作场次有全局节拍与状态账本，比继续在导演/DP 里堆规则更可控；仅动作场次触发，普通对话场零额外调用。
+
+**什么时候该推翻**：若动作场次少且动作指导带来的提示词改善不明显/调用成本不可接受，可退回只保留确定性护栏与技能规则（选项 A 的轻量版）；若真实长打斗场次超过 2 场/批导致截断或质量下降，改为按场逐次调用；若后续接入原生支持首尾帧/动作参考的模型，应优先用首尾帧接力替代部分文字空间约束。
+
+**相关**：`app/skills/action-director/SKILL.md` · `app/crew/action_director.py` · `app/crew/dp.py` · `app/crew/dramaturgy.py` · `app/agent/production.py` · `app/chat/tools/crew.py` · `tests/test_action_director.py` · `docs/DEVELOPMENT.md` 5.191 / T-102。
+
+## D-135 DP 侧动作预算锁 + 高危物理确定性替换 + 过载审计口径校准（2026-12-27）
+
+**背景**：T-103 实跑暴露仅靠动作指导 skill 不足以约束 DP——DP 会把简洁的 action/spatial 扩写回多人倒翻/逐支断枪/甲胄滚落的长链，导致动作过载告警仍在；同时审计把 `底噪…` 声音事件里的动作词重复计数，阈值 6 连“一个主招式+落地”的干净动作段也误报。
+
+**决定**：
+- DP prompt 增加动作指导锁定约束（一镜主招式唯一、禁止额外碰撞/多人翻滚/甲胄分离、空间只写位置/面朝/一条路径、动作镜头正文 ≤460 字）；
+- `sanitize_risky_physics` 在动作指导字段与 DP 装配/组提示词/回退层确定性替换甲胄脱落/滚落等分离物理为整体身体动作；
+- 动作指导缺陷检测要求 `action` 一主招+一结果（≥4 强动作词或 >45 字触发一次修复）、`spatial` 不得写击中/断裂/滚落/踢翻/倒出等结果词（触发同样一次修复）；
+- 动作过载审计截断声音层同时认 `声音：` 与 `底噪`，阈值由 6 调到 10（旧动作场提示词 12/15 命中，收敛版 8/9 命中，仍保留对多招连打的检出）。
+
+**理由**：动作指导负责编排、DP 负责画面语言，但 DP 的语言扩写会把动作预算重新撑爆；在 DP 侧加硬约束 + 确定性清理才能保证“一镜一拍”真正落进最终提交的提示词。阈值按新旧版本命中分布校准，避免告警脱敏。
+
+**什么时候该推翻**：若真实出片显示 8–9 次命中的单招动作段仍过于复杂，应把阈值调回更低并进一步在动作指导/DP 侧压缩，而不是放宽告警；若 DP 能稳定服从动作锁定，可去掉部分确定性替换或把它降级为审计提醒。
+
+**相关**：`app/crew/dp.py` · `app/crew/dramaturgy.py` · `app/crew/action_director.py` · `tests/test_action_director.py` · `docs/DEVELOPMENT.md` 5.193 / T-104。

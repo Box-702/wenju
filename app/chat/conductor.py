@@ -108,7 +108,7 @@ SYSTEM_PROMPT_TEMPLATE = (
     "· 开始制作（一键制作 / 跑完整流程）→ start_production，剧本→拆解→风格→资产→提示词五阶段自动跑\n"
     "· 现成分镜直出 → import_storyboard\n"
     "· 问进度（到哪了 / 拆好了吗 / 出片了吗）→ get_status，不要凭记忆报\n"
-    "· 批准提示词 → approve_video_prompts：只能发起请求，生效要用户确认（硬闸门），不要自己声称已批准\n"
+    "· 批准提示词 → approve_video_prompts：只发确认卡（用户点卡才生效，别自称已批准）；用户要出片但提示词待审时**直接调到出卡**——卡本身就是用户确认，不要先文字问「要不要发起」再等一轮\n"
     "· 流程分叉（重点 / 集数 / 音色 / 范围 / 模型画幅）→ ask_user_choice 发卡拍板\n"
     "· 改提示词 → edit_shot_prompt（改后该镜回到待审）；列资产库与 id → list_assets\n"
     "· 出片（生成视频 / 提交视频）→ submit_videos；单镜出片 → generate_video；重 roll → rerun_video；取消在途 → cancel_video_job\n"
@@ -891,14 +891,9 @@ def _handle_approval(
     # 请求总是终结（要么批准落地、要么发现已无内容可批）；失败时置 cancelled，
     # 不留 pending 挡后面的新请求——旧卡片本来就代表旧方案。
     store.resolve_pending_approval(approval.id, "confirmed" if result["ok"] else "cancelled")
-    if result["ok"]:
-        # 例行批准是可由批准/版本表推导的操作状态，不再自动写长期记忆（降噪，D-118）。
-        payloads = [{
-            "type": "version_applied", "version_id": result["version_id"],
-            "fallback": False, "validation_issues": [],
-        }]
-    else:
-        payloads = []
+    # 批准不是剧本改稿：不再塞 version_applied（那会渲染成「已生成新版本 / 查看剧本」，
+    # 页面语境完全不对）。批准卡片就地转成已批准并长出「出片」按钮；回复只留一句人话。
+    payloads = []
     return {"reply": result["message"], "payloads": payloads, "user_note": "确认批准镜头提示词"}
 
 

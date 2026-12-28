@@ -94,6 +94,11 @@ function play(ep) {
       <article
         v-for="ep in episodes" :key="ep.episode"
         class="ev-card" :class="{ active: ep.active, done: ep.complete }"
+        :role="canEnter(ep) ? 'button' : undefined"
+        :tabindex="canEnter(ep) ? 0 : undefined"
+        :title="lockNote(ep) || '点击进入本集'"
+        @click="enter(ep)"
+        @keydown.enter.prevent="enter(ep)"
       >
         <div class="ev-top">
           <strong>第 {{ ep.episode }} 集</strong>
@@ -108,14 +113,14 @@ function play(ep) {
         <div class="ev-bar"><i :style="{ width: progressOf(ep) + '%' }"></i></div>
         <div class="ev-foot">
           <span class="ev-note">
-            {{ ep.units ? `批准 ${ep.approved}/${ep.units} · 出片 ${ep.generated}/${ep.units}` : '还没有分镜' }}
+            {{ ep.units ? `出片 ${ep.generated}/${ep.units}` : '还没有分镜' }}
           </span>
           <div class="ev-actions">
             <button
               class="ghost small" type="button"
               :disabled="!ep.preview_url"
               :title="ep.preview_url ? '播放已出片段' : '本集还没有可播放的片段'"
-              @click="play(ep)"
+              @click.stop="play(ep)"
             >
               播放
             </button>
@@ -123,7 +128,7 @@ function play(ep) {
               class="ghost small" type="button"
               :disabled="!canEnter(ep) || busy === ep.episode"
               :title="lockNote(ep) || '进入本集'"
-              @click="enter(ep)"
+              @click.stop="enter(ep)"
             >
               <AppIcon v-if="!canEnter(ep)" name="lock" />
               {{ busy === ep.episode ? '进入中…' : ep.active ? '回到本集' : '进入本集' }}
@@ -143,10 +148,11 @@ function play(ep) {
 .ev-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 16px; margin-top: 22px; }
 .ev-card {
   padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px;
-  background: var(--surface);
+  background: var(--surface); cursor: pointer;
   transition: border-color 150ms var(--ease), background 150ms var(--ease);
 }
 .ev-card:hover { border-color: var(--line-strong); background: #1a1d21; }
+.ev-card:focus-visible { outline: none; border-color: var(--sel-line); box-shadow: 0 0 0 2px rgba(64, 158, 255, .25); }
 .ev-card.active { border-color: var(--sel-line); background: rgba(64, 158, 255, .045); }
 .ev-card.done { border-color: rgba(85, 201, 138, .3); }
 .ev-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }

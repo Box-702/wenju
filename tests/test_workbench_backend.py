@@ -168,13 +168,16 @@ def test_reroll_失败任务走重试不新建(client, sample_text):
     assert "失败" in body["note"]
 
 
-def test_reroll_未批准409(client, sample_text):
+def test_reroll_未批准用户也可重出(client, sample_text):
+    """用户手动点重出不受提示词批准闸门限制（审批只约束 Agent 工具链）。"""
     pid = _project(client, sample_text)["id"]
     vid = _version(client, pid, [_shot("shot_scene_001_000", 0,
                                        prompt_status="needs_review")])
     resp = client.post(f"/api/projects/{pid}/video/shots/shot_scene_001_000/reroll")
-    assert resp.status_code == 409
-    assert "批准" in resp.json()["detail"]
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] in ("submitted", "pending")
+    assert body.get("job_id")
 
 
 def test_reroll_组内机位归到组头单元(client, sample_text):

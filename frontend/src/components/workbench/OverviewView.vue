@@ -44,7 +44,7 @@ watch(() => store.pid, () => { if (store.pid) loadOverview() })
         <p class="ov-sub">
           <template v-if="!store.pid">在对话中创建作品后，这里会显示创作进度。</template>
           <template v-else-if="ov">
-            {{ ov.shots }} 个镜头 · 已批准 {{ ov.shots_approved }} · 已成片 {{ ov.shots_done }}
+            {{ ov.shots }} 个镜头 · 已成片 {{ ov.shots_done }}
           </template>
           <template v-else>加载中…</template>
         </p>

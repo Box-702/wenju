@@ -343,7 +343,7 @@ Wenju/
 
 ```bash
 python -m pytest tests -q
-# 1047 passed，1 warning（2026-12-22 实测）
+# 1119 passed，1 warning（2026-12-27 实测）
 ```
 
 ## 提示词质量 eval

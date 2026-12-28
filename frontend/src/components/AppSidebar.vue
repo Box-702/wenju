@@ -20,9 +20,14 @@ const project = computed(() => (store.projects || []).find(p => p.id === store.p
 const batchBadge = computed(() => {
   const b = store.videoBatch
   if (!b) return null
+  const stuckTitle = b.stuck_reason || '打开分镜页查看出片队列'
   const pos = `${Math.min(b.current_index + 1, b.total)}/${b.total}`
-  if (b.status === 'running') return { status: 'running', text: `生成中 ${pos}` }
-  if (b.status === 'awaiting_approval') return { status: 'awaiting', text: `待审批 ${pos}` }
+  if (b.status === 'running') {
+    if (b.mode === 'active') return { status: 'running', text: b.stage_label || '生成中', title: stuckTitle }
+    const stage = b.stuck ? '等待较久' : (b.stage_label || '生成中')
+    return { status: 'running', text: `${stage} ${pos}`, title: stuckTitle }
+  }
+  if (b.status === 'awaiting_approval') return { status: 'awaiting', text: `待审批 ${pos}`, title: '打开分镜页查看出片队列' }
   return null
 })
 
@@ -93,7 +98,7 @@ function openBatch() {
         <AppIcon v-if="!collapsed" name="chevron-down" class="sb-project-chev" />
       </button>
       <button v-if="batchBadge" class="sb-batch" :class="batchBadge.status"
-        type="button" :title="batchBadge.text" @click="openBatch">
+        type="button" :title="batchBadge.title || batchBadge.text" @click="openBatch">
         <span class="sb-batch-dot" aria-hidden="true" />
         <span v-if="!collapsed">{{ batchBadge.text }}</span>
       </button>

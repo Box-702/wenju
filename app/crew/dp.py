@@ -24,6 +24,11 @@ from ..domain import SceneBreakdown, Script, Shot, StyleGuide, assign_dialogue_r
 from ..llm import LLM
 from ..media.assets import as_name_map, build_index
 from ..skills import render_skill
+from .action_director import (
+    sanitize_risky_physics,
+    strip_conflicting_anchor_clauses,
+    strip_redundant_subject_numbers,
+)
 from .base import CrewAgent, CrewTaskResult
 from .dramaturgy import (
     audit_video_prompt,
@@ -449,6 +454,9 @@ def _fold_group_prompts(shots: list[Shot], parts: dict[str, dict[str, str]],
         if style:
             seg.append(style)
         group_prompt = "。".join(x.rstrip("。") for x in seg if x) + "。"
+        group_prompt = sanitize_risky_physics(
+            strip_redundant_subject_numbers(group_prompt, character_names)
+        )
         members[0].group_prompt = group_prompt
         # 审计对组提示词同样跑一遍（双重审计语义延伸到组头）
         members[0].prompt_audit = (members[0].prompt_audit or []) + [
@@ -852,6 +860,12 @@ class DPAgent(CrewAgent):
         else:
             parts.append("请按 JSON 输出：每场一份 environment 与 characters，每个镜头一段 prompt_body。")
         parts.append(
+            "动作与空间调度已由动作指导锁定：`动作` 是这一镜唯一的主招式，不得扩写第二个招式、"
+            "额外碰撞/断裂/多人翻滚，也不得写甲胄脱落/滚落；`空间关系`只用来写位置、面朝方向与"
+            "一条移动路径，不要扩成另一段打斗。动作镜头正文控制在 460 字以内（总预算 500 字），"
+            "只补运镜、光影、声音与氛围。"
+        )
+        parts.append(
             "写 prompt_body 时按上面十三条规则：动作与运镜并重（一种主要运动、不越轴、结尾不改景别）、"
             "保留呼吸感、光影写方向与相对关系、空间写人物编号与距离、背景人物各有各的事、"
             "只写看得见的东西、接触动作物理过程只给主事件（节拍≤两步、他人不再碰同一道具）、"
@@ -1101,6 +1115,12 @@ class DPAgent(CrewAgent):
             _anchor_text = "。".join(x for x in (env, "；".join(cast)) if x)
             body = _dedupe_clauses(body, seen=_clause_keys(_anchor_text, min_len=4))
             body = _fix_camera_contradiction(body, shot.camera)
+            # 确定性收口（2026-12-27）：清掉单人冗余编号（孙悟空1号→孙悟空），
+            # 并移除环境锚里与正文当前状态冲突的静态陈设子句（案已翻倒却仍写
+            # 长案陈列……）。模型仍可能不听技能规则，装配层兜底最可靠。
+            body = strip_redundant_subject_numbers(body, character_names)
+            body = sanitize_risky_physics(body)
+            env = strip_conflicting_anchor_clauses(env, body)
 
             # 风格段按本镜 body 重算（填空不覆盖）：body 已经交代了光影/运镜的，            # 就不再贴全片风格段的同类描述，避免两套指令打架。
             # 没有风格指南时退回调用方传入的 style 字符串。
@@ -1192,9 +1212,14 @@ class DPAgent(CrewAgent):
                 cast.append(f"{name_with_tag}：{canon_chars[n]}" if n in canon_chars else name_with_tag)
             zh = language == "zh"
             head = f"{shot.shot_type}，{shot.camera.type} 运镜" if zh else f"{shot.shot_type} shot, {shot.camera.type}"
+            name_list = [c.name for c in script.characters]
+            body_now = sanitize_risky_physics(strip_redundant_subject_numbers(
+                f"{shot.subject}。{shot.action}".strip("。"), name_list
+            ))
+            env = strip_conflicting_anchor_clauses(env, body_now)
             # 兜底路径没有风格指南的归属信息，标不了编号，只写描述本身。
             env_head = env
-            pieces = [env_head, head, f"{shot.subject}。{shot.action}".strip("。")]
+            pieces = [env_head, head, body_now]
             if cast:
                 pieces.append(("人物：" if zh else "Characters: ") + "、".join(cast))
             # 没有模型时也要把运镜/空间/背景这几类信息带上，否则提示词退化成一句话。
@@ -1205,10 +1230,12 @@ class DPAgent(CrewAgent):
             if shot.lighting:
                 pieces.append(shot.lighting)
             if shot.spatial:
-                pieces.append(f"空间关系：{shot.spatial}" if zh else f"Spatial: {shot.spatial}")
+                spa = strip_redundant_subject_numbers(shot.spatial, name_list)
+                pieces.append(f"空间关系：{spa}" if zh else f"Spatial: {spa}")
             if shot.background_action:
+                bg = strip_redundant_subject_numbers(shot.background_action, name_list)
                 pieces.append(
-                    f"背景人物：{shot.background_action}" if zh else f"Background: {shot.background_action}"
+                    f"背景人物：{bg}" if zh else f"Background: {bg}"
                 )
             if shot.mood:
                 pieces.append(f"{shot.mood}氛围" if zh else f"{shot.mood} mood")
@@ -1221,9 +1248,12 @@ class DPAgent(CrewAgent):
                     if vdesc:
                         pieces.append(_voice_sentence(sp, vdesc, language))
             pieces.append(style)
-            shot.video_prompt = strip_spoken_quotes(
-                strip_slop("。".join(p.strip().rstrip("。") for p in pieces if p) + "。")
-            )
+            shot.video_prompt = sanitize_risky_physics(strip_redundant_subject_numbers(
+                strip_spoken_quotes(
+                    strip_slop("。".join(p.strip().rstrip("。") for p in pieces if p) + "。")
+                ),
+                name_list,
+            ))
             shot.prompt_audit = audit_video_prompt(
                 {"video_prompt": shot.video_prompt}, style_context=style,
                 location_names=[loc.name for loc in script.locations],

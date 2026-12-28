@@ -173,6 +173,32 @@ def delete_asset(asset_id: str) -> dict[str, Any]:
     return {"deleted": asset_id}
 
 
+def asset_download_response(asset: Any, filename: str | None = None) -> Response:
+    """素材附件下载响应（Content-Disposition: attachment）。
+
+    回放接口保持 inline；下载走同一套内容读取规则（DB bytea 或历史磁盘文件），
+    但文件名可由调用方覆盖（例如单镜下载用「片段03_标题.mp4」）。
+    """
+    name = (filename or asset.name or "download").strip() or "download"
+    headers = common.content_disposition(name, inline=False)
+    if asset.content is not None:
+        suffix = Path(name).suffix.lower()
+        media_type = _MEDIA_TYPES.get(suffix) or _IMAGE_TYPES.get(suffix) or "application/octet-stream"
+        return Response(content=asset.content, media_type=media_type, headers=headers)
+    if not asset.file_path:
+        raise HTTPException(404, "素材不存在")
+    p = _workspace_file(asset.file_path)
+    if p is None or not p.is_file():
+        raise HTTPException(404, "素材文件已丢失")
+    return FileResponse(
+        p,
+        media_type=_MEDIA_TYPES.get(Path(name).suffix.lower())
+        or _MEDIA_TYPES.get(p.suffix.lower())
+        or "application/octet-stream",
+        headers=headers,
+    )
+
+
 @router.get("/assets/file/{asset_id}")
 def get_asset_file(asset_id: str) -> Response:
     """回放素材：优先读数据库里的文件本体；历史磁盘素材向下兼容。"""
@@ -195,3 +221,12 @@ def get_asset_file(asset_id: str) -> Response:
         raise HTTPException(404, "素材文件已丢失")
     return FileResponse(p, media_type=_MEDIA_TYPES.get(p.suffix.lower(), "application/octet-stream"),
                         filename=asset.name)
+
+
+@router.get("/assets/{asset_id}/download")
+def download_asset(asset_id: str) -> Response:
+    """下载素材为附件（成片/字幕/图片等）。"""
+    asset = deps.store().get_asset(asset_id)
+    if asset is None:
+        raise HTTPException(404, "素材不存在")
+    return asset_download_response(asset)

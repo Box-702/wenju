@@ -158,7 +158,7 @@ def test_import_project_and_list(client, sample_text):
     assert projects[0]["title"] == "雨夜"
 
 
-def test_video_prompt_review_creates_version_and_gates_batch(client, sample_text):
+def test_video_prompt_review_creates_version_and_gates_batch(client, sample_text, monkeypatch):
     project = _import_project(client, sample_text)
     shots = [
         {
@@ -204,12 +204,19 @@ def test_video_prompt_review_creates_version_and_gates_batch(client, sample_text
         },
     )
     assert unapproved.status_code == 200
-    blocked = client.post(
+    # 用户手动批量生成不受提示词批准闸门限制（审批只约束 Agent 工具链）
+    from app.video.batch import BatchManager
+    import app.deps as app_deps
+    batch_manager = BatchManager()
+    monkeypatch.setattr(api_mod.deps, "batch_manager", lambda: batch_manager)
+    monkeypatch.setattr(app_deps, "batch_manager", lambda: batch_manager)
+    monkeypatch.setattr(video_service, "_submit_video_job", lambda job: None)
+    allowed = client.post(
         f"/api/projects/{project['id']}/video/generate-batch",
         json={"version_id": unapproved.json()["id"]},
     )
-    assert blocked.status_code == 400
-    assert "批准" in blocked.json()["detail"]
+    assert allowed.status_code == 200, allowed.text
+    assert allowed.json()["total"] == 1
 
 
 def test_single_video_generation_requires_approved_prompt(client, sample_text, monkeypatch):
@@ -232,7 +239,7 @@ def test_single_video_generation_requires_approved_prompt(client, sample_text, m
     assert created.status_code == 200, created.text
 
     monkeypatch.setattr(video_service, "_submit_video_job", lambda job: None)
-    blocked = client.post(
+    resp = client.post(
         f"/api/projects/{project['id']}/video/generate",
         json={
             "shot_id": "shot_scene_001_000",
@@ -242,8 +249,9 @@ def test_single_video_generation_requires_approved_prompt(client, sample_text, m
             "version_id": created.json()["id"],
         },
     )
-    assert blocked.status_code == 409
-    assert "尚未批准" in blocked.json()["detail"]
+    # 用户手动出片不看 prompt_status（approval 是 Agent 权限护栏，不是用户闸门）
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["status"] == "submitted"
 
 
 def test_bulk_prompt_review_exposes_version_summary_and_history(client, sample_text):
@@ -827,3 +835,40 @@ def test_version_display_note_hides_generation_internals():
         source_type="agent_adaptation", label="改编",
         notes="用户需求：对白再口语一点（应用 2 项）"))
     assert adapted == "按你的要求「对白再口语一点」修改（2 处）"
+
+
+def test_prompt_history_uses_group_prompt_and_handles_blank_previous(client, sample_text):
+    """编辑器展示组提示词；历史也必须返回 group_prompt，且上一版 prompt 为空不能 500。"""
+    project = _import_project(client, sample_text)
+    parent = client.post(
+        f"/api/projects/{project['id']}/video-versions",
+        json={"shots": [{
+            "id": "shot_scene_001_000", "scene_id": "scene_001", "order": 0,
+            "video_prompt": None, "group_prompt": None,
+        }], "label": "旧版"},
+    )
+    assert parent.status_code == 200, parent.text
+    child = client.post(
+        f"/api/projects/{project['id']}/video-versions",
+        json={
+            "parent_version_id": parent.json()["id"],
+            "shots": [{
+                "id": "shot_scene_001_000", "scene_id": "scene_001", "order": 0,
+                "video_prompt": "单镜提示词",
+                "group_prompt": "@场景(loc_001)：组提示词 [Shot 1] 0-4s，动作。",
+                "prompt_status": "needs_review",
+            }],
+            "label": "新版",
+        },
+    )
+    assert child.status_code == 200, child.text
+    r = client.get(
+        f"/api/projects/{project['id']}/video-versions/{child.json()['id']}/"
+        "shots/shot_scene_001_000/prompt-history"
+    )
+    assert r.status_code == 200, r.text
+    history = r.json()["history"]
+    assert len(history) == 1
+    assert history[0]["prompt"].startswith("@场景(loc_001)：组提示词")
+    assert history[0]["previous_prompt"] == ""
+    assert history[0]["prompt_changed"] is True

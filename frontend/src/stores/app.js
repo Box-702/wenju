@@ -97,7 +97,7 @@ export const store = reactive({
   playingVideo: null,     // { url, title, meta }
   // Prompt 编辑
   editingPrompt: null,    // 正在编辑的 shot 对象
-  promptHistory: [],      // 当前镜头沿视频版本父链的审阅历史
+  promptHistory: [],      // 当前镜头沿视频版本父链的修改历史
   promptHistoryLoading: false,
 
   // 开始页建议卡片 -> 输入框的填充通道（draftSeq 变化触发 ChatComposer 取稿）
@@ -1330,7 +1330,7 @@ export async function loadShots() {
   }
 }
 
-/** 加载当前镜头的 Prompt 审阅历史与版本差异。 */
+/** 加载当前镜头的提示词修改历史与版本差异。 */
 export async function loadPromptHistory(shotId) {
   if (!store.pid || !store.videoVersionId || !shotId) {
     store.promptHistory = []
@@ -1373,44 +1373,15 @@ export async function loadOverview() {
   } catch { store.overview = null }
 }
 
-/** 用户手动点「生成样片/生成成片/重出」时：当前提示词若还没批准，先按当前原文
- *  自动批准再提交。硬闸门（批准 + 确认卡）只约束 Agent 环节；用户自己在界面里
- *  两个确认步骤已经表达了「就按这条出」，不该再逼用户先去点一次「批准」。
- *  返回提交用的 (prompt, version_id)。 */
-async function approveForManualSubmit(target) {
-  const prompt = submitPromptOf(target)
-  if (!prompt) return null
-  if (target.prompt_status === 'approved' || !store.videoVersionId) {
-    return { prompt, versionId: store.videoVersionId }
-  }
-  try {
-    const r = await api(
-      `/projects/${store.pid}/video-versions/${store.videoVersionId}/shots/${encodeURIComponent(target.id)}/prompt`,
-      'PUT',
-      {
-        prompt,
-        decision: 'approve',
-        note: '用户手动提交出片，按当前提示词自动批准',
-        reference_asset_ids: [...(target.reference_asset_ids || [])],
-      },
-    )
-    await loadShots()
-    return { prompt, versionId: r.version_id || store.videoVersionId }
-  } catch (e) {
-    notify(`自动批准当前提示词失败：${e.message}`, 'error')
-    return null
-  }
-}
-
-/** 提交视频生成任务（用户手动操作；未批准时自动按当前提示词批准后提交）。 */
+/** 提交视频生成任务（用户手动操作：直接用当前提示词与当前版本，不要求先批准。
+ *  提示词审批只是 Agent 环节的权限护栏，不挡用户自己使用产品）。 */
 export async function submitVideoJob(shot) {
   if (!store.pid || !shot) return
   // 镜头组的机位不能单独出片——组是一条视频里的几个切镜，逐机位提交会把
   // 一段戏生成 N 遍（N 倍计费）。统一投组头。
   const target = groupHeadOf(shot) || shot
-  const approved = await approveForManualSubmit(target)
-  if (!approved) return
-  const { prompt, versionId } = approved
+  const prompt = submitPromptOf(target)
+  if (!prompt) { notify('这个片段还没有提示词', 'info'); return }
   // 视频生成固定走 MiniMax；模型名取设置里配置的，缺省 H3
   let provider = 'minimax'
   let model = 'MiniMax-H3'
@@ -1430,11 +1401,12 @@ export async function submitVideoJob(shot) {
       provider,
       model,
       prompt,
-      version_id: versionId,
+      version_id: store.videoVersionId,
       params: { aspect_ratio: store.videoAspect || null },
     })
     notify(`视频任务已提交：${target.subject || target.id}`, 'ok')
     await loadVideoJobs()
+    ensureBatchPolling()
     return job
   } catch (e) {
     notify(`提交失败：${e.message}`, 'error')
@@ -1442,21 +1414,11 @@ export async function submitVideoJob(shot) {
 }
 
 /** 单镜重出片（工作台「重新生成」按钮，B1 后端）。
- *  组内任何机位都能发起，服务端归到组头投整段；返回 note 说明实际重出的是哪条。
- *  用户手动点击同样视为批准当前提示词（Agent 侧仍需确认卡）。 */
+ *  组内任何机位都能发起，服务端归到组头投整段；返回 note 说明实际重出的是哪条。 */
 export async function rerollShot(shotOrId) {
   if (!store.pid || !shotOrId) return null
   const shotId = typeof shotOrId === 'string' ? shotOrId : shotOrId.id
-  const shot = typeof shotOrId === 'string'
-    ? (store.shots || []).find(s => s.id === shotId)
-    : shotOrId
-  let versionId = store.videoVersionId
-  if (shot && shot.prompt_status !== 'approved') {
-    const target = groupHeadOf(shot) || shot
-    const approved = await approveForManualSubmit(target)
-    if (!approved) return null
-    versionId = approved.versionId
-  }
+  const versionId = store.videoVersionId
   try {
     const qs = versionId ? `?version_id=${encodeURIComponent(versionId)}` : ''
     const r = await api(
@@ -1465,6 +1427,7 @@ export async function rerollShot(shotOrId) {
     )
     notify(r.reused ? r.note || '已有在途任务，复用' : r.note || '已提交重出片', 'ok')
     await loadVideoJobs()
+    ensureBatchPolling()
     return r
   } catch (e) {
     notify(`重出片失败：${e.message}`, 'error')
@@ -1585,10 +1548,10 @@ export function setVideoSubtitle(on) {
  *  episodeId 只提交该集的生成单元；不传 = 全片。 */
 export async function startVideoBatch(episodeId = '') {
   if (!store.pid) return { ok: false, error: '没有选定作品' }
-  const approved = store.shots.filter((shot) => shot.video_prompt && shot.prompt_status === 'approved')
-  if (!approved.length) {
-    notify('请先逐镜批准视频 Prompt，再开始批量生成', 'info')
-    return { ok: false, error: '没有已批准的 Prompt' }
+  const ready = store.shots.filter((shot) => shot.video_prompt || shot.group_prompt)
+  if (!ready.length) {
+    notify('还没有可生成的提示词', 'info')
+    return { ok: false, error: '没有提示词' }
   }
   try {
     const batch = await api(`/projects/${store.pid}/video/generate-batch`, 'POST', {
@@ -1618,6 +1581,8 @@ export async function submitApprovedBatch() {
       mode: store.videoMode,
       resolution: store.videoResolution || null,
       aspect_ratio: store.videoAspect || null,
+      // 批准卡上的出片只投用户刚批准的那批镜头（manual 入口默认可按当前提示词全投）
+      approved_only: true,
     })
     store.videoBatch = b
     ensureBatchPolling()
@@ -1627,40 +1592,61 @@ export async function submitApprovedBatch() {
   }
 }
 
-/** 查询最新批次进度。 */
+/** 视频任务仍在途的状态（与后端 ACTIVE_VIDEO_JOB_STATUSES 同口径）。 */
+export const ACTIVE_JOB_STATUSES = [
+  'pending', 'submitting', 'queued', 'generating', 'submission_unknown',
+]
+
+function isActiveJob(job) {
+  return !!job && ACTIVE_JOB_STATUSES.includes(job.status)
+}
+
+/** 查询最新批次进度（同时兜住服务重启后的在途任务 / 单镜出片）。
+ *  批次对象带 stage_label / current_job / elapsed_sec / stuck 等实时信息。 */
 export async function pollVideoBatch() {
   if (!store.pid) return
   try {
     const b = await api(`/projects/${store.pid}/video/batch`)
-    store.videoBatch = b.id ? b : null
-    if (b.id && (b.status === 'running' || b.status === 'awaiting_approval')) await loadVideoJobs()
+    // 兼容「进程重启后恢复的在途任务」：id 为空但 status=running 也算进行中。
+    store.videoBatch = b && b.status !== 'none' ? b : null
+    const batchActive = b && (b.status === 'running' || b.status === 'awaiting_approval')
+    if (batchActive || (store.videoJobs || []).some(isActiveJob)) await loadVideoJobs()
   } catch { /* 忽略轮询错误 */ }
 }
 
 let batchPollTimer = null
 /**
- * 全局批次轮询：只要批次在跑（running / awaiting_approval），不管用户
- * 停在哪个视图都持续跟进，并在状态跃迁时给出通知。幂等——重复调用只
- * 会保留一个定时器；批次进入终态（done/failed/aborted）后自动停止。
+ * 全局出片轮询：批次在跑（running / awaiting_approval）或有单镜任务在途时，
+ * 不管用户停在哪个视图都每 3 秒跟进。批次状态跃迁时给出通知；全部到终态后
+ * 自动停止。幂等——重复调用只会保留一个定时器。
  */
 export function ensureBatchPolling() {
   if (batchPollTimer) return
   batchPollTimer = setInterval(async () => {
     const b = store.videoBatch
-    if (!store.pid || !b || (b.status !== 'running' && b.status !== 'awaiting_approval')) {
+    const batchActive = !!b && (b.status === 'running' || b.status === 'awaiting_approval')
+    const jobsActive = (store.videoJobs || []).some(isActiveJob)
+    if (!store.pid || (!batchActive && !jobsActive)) {
       clearInterval(batchPollTimer)
       batchPollTimer = null
       return
     }
-    const before = b.status
+    const before = b?.status
+    const beforeStuck = !!b?.stuck
     await pollVideoBatch()
     const after = store.videoBatch
     if (before === 'running' && after?.status === 'awaiting_approval') {
       notify('镜头成片完成，等待审批', 'info')
     }
+    if (after?.status === 'failed' && before !== 'failed') {
+      notify(`出片批次中断：${after.error || '未知原因'}`, 'error')
+    }
     if (after?.status === 'done' && before !== 'done') {
       notify(`批次完成（${after.total} 镜）`, 'ok')
       await loadShots()
+    }
+    if (after?.stuck && !beforeStuck) {
+      notify('当前片段等待时间较长，可能卡住——可到分镜页查看队列', 'info')
     }
   }, 3000)
 }
@@ -1674,6 +1660,7 @@ export async function batchCommand(command) {
     const zh = { approve: '已放行下一镜', reroll: '正在重跑当前镜', abort: '批次已终止' }
     notify(zh[command] || '命令已执行', 'ok')
     await loadVideoJobs()
+    ensureBatchPolling()
   } catch (e) {
     notify(`命令失败：${e.message}`, 'error')
   }
@@ -1765,14 +1752,12 @@ export function closeVideo() {
 }
 
 /** 提交「样片」：低分辨率（480P）快速验证运镜/人物/台词是否到位，比成片便宜快。
- *  用户手动点击时未批准的提示词自动按当前原文批准后再提交（Agent 侧确认卡不变），
- *  只把分辨率钉到 480P。 */
+ *  用户手动点击直接用当前提示词提交，不要求先批准（审批只约束 Agent），只把分辨率钉到 480P。 */
 export async function submitSampleVideo(shot) {
   if (!store.pid || !shot) return
   const target = groupHeadOf(shot) || shot
-  const approved = await approveForManualSubmit(target)
-  if (!approved) { notify('这个片段还没有提示词', 'info'); return }
-  const { prompt, versionId } = approved
+  const prompt = submitPromptOf(target)
+  if (!prompt) { notify('这个片段还没有提示词', 'info'); return }
   let provider = 'minimax'
   let model = 'MiniMax-H3'
   try {
@@ -1783,7 +1768,7 @@ export async function submitSampleVideo(shot) {
   try {
     const job = await api(`/projects/${store.pid}/video/generate`, 'POST', {
       shot_id: target.id, provider, model, prompt,
-      version_id: versionId,
+      version_id: store.videoVersionId,
       params: { aspect_ratio: store.videoAspect || null, resolution: '480P' },
     })
     notify(`样片已提交（480P 快速验证）：${target.subject || target.id}`, 'ok')
@@ -1800,19 +1785,22 @@ export function playUrl(url, title = '', meta = null) {
   store.playingVideo = { url, title, meta }
 }
 
-/** 打开 Prompt 编辑器。 */
+/** 打开提示词编辑器，并异步加载这一镜的修改历史。 */
 export function openPromptEditor(shot) {
   store.editingPrompt = shot
   store.promptHistory = []
+  store.promptHistoryLoading = false
+  if (shot?.id) loadPromptHistory(shot.id)
 }
 
-/** 关闭 Prompt 编辑器。 */
+/** 关闭提示词编辑器。 */
 export function closePromptEditor() {
   store.editingPrompt = null
   store.promptHistory = []
+  store.promptHistoryLoading = false
 }
 
-/** 批量应用 Prompt 审阅决定，服务端会创建新的可回滚视频版本。 */
+/** 批量保存提示词修改，服务端会创建新的可回滚视频版本。 */
 export async function bulkReviewPrompts(shotIds, decision = 'approve', note = '') {
   if (!store.pid || !store.videoVersionId || !shotIds?.length) return
   try {
@@ -1822,15 +1810,15 @@ export async function bulkReviewPrompts(shotIds, decision = 'approve', note = ''
       { shot_ids: shotIds, decision, note },
     )
     await loadShots()
-    notify(`已批量处理 ${result.reviewed_count} 个镜头`, 'ok')
+    notify(`已保存 ${result.reviewed_count} 个镜头的提示词`, 'ok')
     return result
   } catch (e) {
-    notify(`批量审阅失败：${e.message}`, 'error')
+    notify(`保存失败：${e.message}`, 'error')
     throw e
   }
 }
 
-/** 保存并审阅镜头 Prompt，服务端会创建新的可回滚视频版本。 */
+/** 保存镜头提示词修改，服务端会创建新的可回滚视频版本。 */
 export async function saveShotPrompt(shot, decision = 'save', note = '') {
   if (!store.pid || !shot || !store.videoVersionId) return
   try {
@@ -1843,20 +1831,15 @@ export async function saveShotPrompt(shot, decision = 'save', note = '') {
         prompt: shot.prompt || shownPrompt(shot),
         decision,
         note,
-        // 用户从参考素材里挑的参考视频（素材 id，≤3）；无则传空数组清空
+        // 用户从参考素材里挑的参考视频（素材 id，<=3）；无则传空数组清空
         reference_asset_ids: [...(shot.reference_asset_ids || [])],
       },
     )
     await loadShots()
-    const labels = {
-      save: 'Prompt 草稿已保存',
-      approve: 'Prompt 已批准，可以出片',
-      needs_revision: '已标记为需要修改',
-    }
-    notify(labels[decision] || 'Prompt 已保存', 'ok')
+    notify('提示词已保存', 'ok')
     if (store.editingPrompt?.id === shot.id) closePromptEditor()
   } catch (e) {
-    notify(`Prompt 保存失败：${e.message}`, 'error')
+    notify(`保存失败：${e.message}`, 'error')
   }
 }
 

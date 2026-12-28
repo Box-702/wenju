@@ -327,7 +327,8 @@ def build_production_graph(
         if not breakdowns_data:
             raise ValueError("没有镜头方案，无法撰写提示词（拆解阶段应已产出）")
         style_data = store.get_video_style(p.id)
-        from ..crew.dp import run_dp
+        from ..crew.action_director import run_action_director
+        from ..crew.dp import language_for, run_dp
         from ..domain import SceneBreakdown, StyleGuide
         from ..video import get_registry
 
@@ -363,6 +364,29 @@ def build_production_graph(
                     max_duration = prov.max_duration_sec
         except Exception:  # noqa: BLE001
             pass
+        dp_language = language_for(target_provider, script.language)
+        action_note = ""
+        action_result = run_action_director(
+            llm, script, breakdowns=bds, style_guide=sg, language=dp_language,
+            on_progress=lambda msg: _report("prompts", msg),
+        )
+        if action_result.success and isinstance(action_result.data, list):
+            bds = action_result.data
+            act_meta = action_result.metadata or {}
+            if act_meta.get("action_scenes"):
+                action_note = action_result.summary
+                _report("prompts", action_note)
+            if act_meta.get("changed"):
+                by_scene = {bd.scene_id: bd.model_dump() for bd in bds}
+                all_bd = store.get_version_breakdown(version.id) or []
+                merged, seen = [], set()
+                for item in all_bd:
+                    sid = str(item.get("scene_id") or "") if isinstance(item, dict) else ""
+                    merged.append(by_scene.get(sid, item))
+                    if sid:
+                        seen.add(sid)
+                merged.extend(by_scene[bd.scene_id] for bd in bds if bd.scene_id not in seen)
+                store.set_version_breakdown(version.id, merged)
         result = run_dp(
             llm, script, breakdowns=bds, style_guide=sg,
             target_provider=target_provider, provider_label=provider_label,
@@ -386,7 +410,9 @@ def build_production_graph(
         _report("prompts", f"提示词完成：{len(shots_data)} 镜待审（版本 {vv.id}）")
         return {
             "stage": "prompts", "prompt_version_id": vv.id,
-            "notes": state.get("notes", []) + [f"提示词：{len(shots_data)} 镜待审"],
+            "notes": state.get("notes", [])
+            + ([f"动作指导：{action_note}"] if action_note else [])
+            + [f"提示词：{len(shots_data)} 镜待审"],
         }
 
     graph = StateGraph(ProductionState)

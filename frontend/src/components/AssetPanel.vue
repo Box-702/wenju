@@ -313,7 +313,7 @@
                   <span class="asset-badge">{{ a.source === 'shot' ? '单镜' : '整片' }}</span>
                   <span class="asset-badge">{{ sourceZh(a.source) }}</span>
                 </div>
-                <a class="asset-dl" :href="a.url" :download="a.name || true" target="_blank" rel="noopener">
+                <a class="asset-dl" :href="downloadHref(a)" :download="a.name || true">
                   <AppIcon name="download" /> 下载
                 </a>
               </div>
@@ -332,7 +332,7 @@
                   <span class="asset-badge">白模</span>
                   <span v-if="a.duration_sec" class="asset-badge">{{ a.duration_sec.toFixed(1) }}s</span>
                 </div>
-                <a class="asset-dl" :href="a.url" :download="a.name || true" target="_blank" rel="noopener">
+                <a class="asset-dl" :href="downloadHref(a)" :download="a.name || true">
                   <AppIcon name="download" /> 下载
                 </a>
               </div>
@@ -351,7 +351,7 @@
                   <span class="asset-badge">{{ kindZh(a.kind) }}</span>
                   <span class="asset-badge">{{ sourceZh(a.source) }}</span>
                 </div>
-                <a class="asset-dl" :href="a.url" :download="a.name || true" target="_blank" rel="noopener">
+                <a class="asset-dl" :href="downloadHref(a)" :download="a.name || true">
                   <AppIcon name="download" /> 下载
                 </a>
               </div>
@@ -413,7 +413,7 @@
                 </div>
                 <div class="asset-meta">
                   <div class="asset-line"><span class="asset-name" :title="a.name">{{ a.name || '未命名' }}</span></div>
-                  <a class="asset-dl" :href="a.url" :download="a.name || true" target="_blank" rel="noopener">
+                  <a class="asset-dl" :href="downloadHref(a)" :download="a.name || true">
                     <AppIcon name="download" /> 下载
                   </a>
                 </div>
@@ -476,9 +476,27 @@ import {
   castProfiles, loadCastProfiles, saveCastProfile, deleteCastProfile, applyCastProfile,
 } from '../stores/app.js'
 
+/** 资产库下载地址：单镜走任务附件代理（厂商直链跨域会忽略 download），
+ *  成片走素材附件接口；其余沿用原地址。 */
+function downloadHref(a) {
+  if (!a) return ''
+  if (a.source === 'shot') {
+    const pid = a.project_id || store.pid
+    if (!pid) return a.url || ''
+    const rawName = String(a.name || '片段').replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim() || '片段'
+    const name = rawName.toLowerCase().endsWith('.mp4') ? rawName : `${rawName}.mp4`
+    return `/api/projects/${encodeURIComponent(pid)}/video/jobs/${encodeURIComponent(a.id)}/download?name=${encodeURIComponent(name)}`
+  }
+  if (a.source === 'finalize') return `/api/assets/${encodeURIComponent(a.id)}/download`
+  return a.url || ''
+}
+
 /** 打开预览浮层：卡片点一下就播/看大图，不用先下载再本地打开。 */
 function previewAsset(a) {
-  const item = { id: a.id, name: a.name || '未命名', kind: a.kind, image: a.url }
+  const item = {
+    id: a.id, name: a.name || '未命名', kind: a.kind, image: a.url,
+    source: a.source, project_id: a.project_id || store.pid,
+  }
   // 只有真能播/能看的才给媒体键；字幕（srt）点了没意义
   if (a.kind === 'video') { item.video = a.url; delete item.image }
   else if (a.kind === 'audio') { item.audio = a.url; delete item.image }

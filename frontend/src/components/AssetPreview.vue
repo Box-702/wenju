@@ -23,6 +23,18 @@ const mediaUrl = computed(() => {
   if (!a) return ''
   return a.video || a.audio || a.image || ''
 })
+/** 下载地址：单镜走任务附件代理（厂商直链跨域下载会被浏览器忽略），成片走素材附件。 */
+const downloadUrl = computed(() => {
+  const a = asset.value
+  if (!a) return ''
+  if (a.source === 'shot' && a.project_id) {
+    const rawName = String(a.name || '片段').replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim() || '片段'
+    const name = rawName.toLowerCase().endsWith('.mp4') ? rawName : `${rawName}.mp4`
+    return `/api/projects/${encodeURIComponent(a.project_id)}/video/jobs/${encodeURIComponent(a.id)}/download?name=${encodeURIComponent(name)}`
+  }
+  if (a.source === 'finalize') return `/api/assets/${encodeURIComponent(a.id)}/download`
+  return mediaUrl.value
+})
 
 function close() {
   store.assetPreview = null
@@ -48,7 +60,7 @@ function close() {
           <span class="ap-name">{{ asset.name }}</span>
           <span class="ap-id">{{ asset.id }}</span>
           <span class="ap-kind">{{ kindLabel }}</span>
-          <a v-if="mediaUrl" class="ap-dl" :href="mediaUrl" :download="asset.name" target="_blank" rel="noopener">下载</a>
+          <a v-if="downloadUrl" class="ap-dl" :href="downloadUrl" :download="asset.name">下载</a>
           <button class="ap-close" type="button" @click="close">关闭</button>
         </figcaption>
       </figure>

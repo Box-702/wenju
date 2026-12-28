@@ -59,7 +59,7 @@ def test_video_prompt_skills_keep_the_rules():
         "video-prompt-zh", provider_label="MiniMax", duration_note="6 秒",
         lang_rule="中文", json_note="中文", has_anchors=True,
     )
-    for kw in ["虚拟无人机", "呼吸感", "光从哪个方向来", "编上号", "背景人物",
+    for kw in ["虚拟无人机", "呼吸感", "光从哪个方向来", "只有同框有多个相似人物时才编号", "背景人物",
                "只写画面里看得见的东西", "不越轴", "主事件", "禁止否定句",
                "角色说话", "最终画面收尾", "情绪只写身体", "占位词",
                "故意不完美", "互斥"]:
@@ -80,6 +80,16 @@ def test_style_guide_skill_keeps_the_anchor_rules():
     for kw in ["写实人物公式", "环境会表演", "环境压力", "客观机位", "禁止出现身份与职业词",
                "绝对不要列举具体运镜方式"]:
         assert kw in body, f"美术技能缺了「{kw}」"
+
+
+def test_action_director_skill_keeps_blocking_and_budget_rules():
+    body = render_skill("action-director", lang_note="中文")
+    for kw in [
+        "一镜只打一拍", "面朝方向", "固定舞台坐标", "人物位置账本",
+        "180° 轴线", "禁止写\"孙悟空1号", "兵器与道具状态账本",
+        "不得改镜头数量", "一个主招式", "禁止瞬移",
+    ]:
+        assert kw in body, f"动作指导技能缺了「{kw}」"
 
 
 # ---------- 模板渲染 ----------
@@ -152,7 +162,8 @@ def test_audience_splits_crew_and_main():
     crew = {s.name for s in list_skills("crew")}
     main = {s.name for s in list_skills("main")}
     assert crew == {
-        "director-breakdown", "video-prompt-zh", "video-prompt-en", "style-guide",
+        "director-breakdown", "action-director", "video-prompt-zh",
+        "video-prompt-en", "style-guide",
         # D-90：流水线内部的段落改编决策，不暴露给主对话 Agent
         "adaptation-plan",
     }

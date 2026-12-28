@@ -457,16 +457,16 @@ def test_dp_system_carries_the_five_prompt_rules():
     2026-11-12 D-46 修订：规则 9 从「台词不进提示词」改为官方音画句式，
     新增 12 故意不完美 / 13 轴线互斥特征——锁文本的测试跟着换关键词。"""
     zh = dp_system(language="zh", provider_label="MiniMax", max_duration=10, has_anchors=True)
-    for kw in ["虚拟无人机", "呼吸感", "光从哪个方向来", "编上号", "背景人物", "只写画面里看得见的东西",
-               "不越轴", "主事件", "禁止否定句", "角色说话",
+    for kw in ["虚拟无人机", "呼吸感", "光从哪个方向来", "只有同框有多个相似人物时才编号", "背景人物",
+               "只写画面里看得见的东西", "不越轴", "主事件", "禁止否定句", "角色说话",
                "最终画面收尾", "情绪只写身体", "占位词",
                "故意不完美", "互斥", "屏幕左"]:
         assert kw in zh
     en = dp_system(language="en", provider_label="Runway", max_duration=10, has_anchors=True)
-    for kw in ["virtual drone", "lens breathing", "light direction", "Number the main characters",
+    for kw in ["virtual drone", "lens breathing", "light direction", "Only number characters",
                "no axis crossing", "never negations", "Character says",
                "final frame", "slop words",
-               "deliberate imperfection", "mutually exclusive", "left of frame"]:
+               "deliberate imperfection", "mutually exclusive", "screen-left"]:
         assert kw in en
 
 

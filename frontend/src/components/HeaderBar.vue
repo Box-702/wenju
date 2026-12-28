@@ -16,9 +16,16 @@ import AppIcon from './AppIcon.vue'
 const batchBadge = computed(() => {
   const b = store.videoBatch
   if (!b) return null
+  const stuckTitle = b.stuck_reason || '打开分镜页查看出片队列'
   const pos = `${Math.min(b.current_index + 1, b.total)}/${b.total}`
-  if (b.status === 'running') return { status: 'running', text: `生成中 ${pos}` }
-  if (b.status === 'awaiting_approval') return { status: 'awaiting', text: `待审批 ${pos}` }
+  if (b.status === 'running') {
+    if (b.mode === 'active') {
+      return { status: 'running', text: b.stage_label || '生成中', title: stuckTitle }
+    }
+    const stage = b.stuck ? '等待较久' : (b.stage_label || '生成中')
+    return { status: 'running', text: `${stage} ${pos}`, title: stuckTitle }
+  }
+  if (b.status === 'awaiting_approval') return { status: 'awaiting', text: `待审批 ${pos}`, title: '打开分镜页查看出片队列' }
   return null
 })
 
@@ -37,7 +44,7 @@ function openWorkbench() {
     <button
       v-if="batchBadge"
       :class="['batch-chip', batchBadge.status]"
-      title="打开分镜页"
+      :title="batchBadge.title || '打开分镜页'"
       @click="openWorkbench"
     >
       <span class="dot" aria-hidden="true"></span>{{ batchBadge.text }}

@@ -8,10 +8,9 @@
 //   1. 整集同页：当前集的全部片段竖排在一列里，每张卡 = 片段头 +
 //      资产 chip + 场景锚 + 各分镜提示词（AssetRefText 行内渲染）+
 //      审计 + 出片按钮。胶片条降级为「锚点导航」：点缩略图滚到对应卡。
-//   2. 出片流程闸门（学即梦「完成每一项才会放行出片」）：
-//      剧本 → 分镜 → 提示词批准 → 可出片，四步状态条常驻页头；
-//      「可出片」在本集全部提示词批准前是锁定态。单张卡的花钱按钮
-//      仍受「该片段已批准」约束（D-43 不变）+ 两步确认（第一下变红）。
+//   2. 出片流程状态条：剧本 → 分镜 → 提示词审阅（仅提醒）→ 可出片。
+//      提示词审批是 Agent 环节的权限护栏，不挡用户自己；用户有分镜即可出片/合成，
+//      单张卡保留两步确认（第一下变红）防误点。
 //   3. 右侧预览 = **当前集全部已出片片段连着放**：播放列表按片段顺序
 //      接力，进度条带章节刻度。
 // 文案禁费用/积分字样（D-53），只报「项 / 秒」。
@@ -26,8 +25,9 @@ import {
   loadShots, loadVideoJobs, loadAssetRefs,
   openPromptEditor, saveShotParams,
   rerollShot, submitVideoJob, submitSampleVideo,
-  startFinalize, ensureFinalizePolling,
+  startFinalize, ensureFinalizePolling, pollFinalize,
   setVideoSubtitle, setVideoAudioMode,
+  pollVideoBatch, ensureBatchPolling, batchCommand, ACTIVE_JOB_STATUSES,
 } from '../../stores/app'
 
 // ---------------------------------------------------------------------
@@ -95,7 +95,9 @@ async function refreshAll() {
   loadError.value = ''
   try {
     // assetRefs 是 @引用 chip 的数据源：本页自己兜底拉一次，别依赖别的视图先加载
-    await Promise.all([loadShots(), loadVideoJobs(), loadAssetRefs(), loadLooks()])
+    await Promise.all([loadShots(), loadVideoJobs(), loadAssetRefs(), loadLooks(), pollFinalize()])
+    await pollVideoBatch()
+    ensureBatchPolling()
     try {
       const eps = await api(`/projects/${store.pid}/episode`)
       activeNo.value = eps?.active || 1
@@ -189,22 +191,166 @@ function videoBadge(c) {
   const st = job && job.status
   if (job && st === 'succeeded' && job.video_url) return { label: '已出片', cls: 'ok' }
   if (st === 'submission_unknown') return { label: '结果待核对', cls: 'warn' }
-  if (st === 'generating' || st === 'pending' || st === 'queued' || st === 'submitting') return { label: '生成中', cls: 'warn' }
+  if (st === 'pending') return { label: '等待提交', cls: 'warn' }
+  if (st === 'submitting') return { label: '提交中', cls: 'warn' }
+  if (st === 'queued') return { label: '排队中', cls: 'warn' }
+  if (st === 'generating') return { label: '生成中', cls: 'warn' }
   if (st === 'failed') return { label: '失败', cls: 'bad' }
   if (st === 'cancelled') return { label: '已取消', cls: 'dim' }
   return { label: '未生成', cls: 'dim' }
 }
-function promptStatusBadge(c) {
-  const s = c.head.prompt_status
-  if (s === 'approved') return { label: '已批准', cls: 'ok' }
-  if (s === 'needs_revision') return { label: '需修改', cls: 'bad' }
-  return { label: '待审', cls: 'warn' }
+function jobHint(c) {
+  const j = latestJob(c.head.id)
+  if (!j) return ''
+  const bits = []
+  if (j.stage_label && j.status !== 'succeeded') bits.push(j.stage_label)
+  if (j.elapsed_sec != null) {
+    bits.push(ACTIVE_JOB_STATUSES.includes(j.status)
+      ? `已等待 ${fmtDuration(j.elapsed_sec)}`
+      : `用时 ${fmtDuration(j.elapsed_sec)}`)
+  }
+  if (j.error_message) bits.push(j.error_message)
+  return bits.join(' · ')
 }
-function isApprovedOf(c) {
-  return c?.head.prompt_status === 'approved'
+
+// ---------------------------------------------------------------------
+// 出片队列（用户要求：调用视频接口后能看队列位置 / 是否卡住）
+// 数据源：GET /video/batch（阶段、当前任务耗时、卡住判定、队列顺序）；
+// 单镜出片或进程重启后没有内存批次时，退回任务表里仍在途的任务。
+// ---------------------------------------------------------------------
+function fmtDuration(value) {
+  const s = Math.max(0, Math.floor(Number(value) || 0))
+  if (s >= 3600) {
+    return `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+  }
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
 }
-function approvalTitle(c) {
-  return isApprovedOf(c) ? '' : '提示词待审阅——直接点击提交会按当前内容自动批准（两步确认）'
+const activeJobs = computed(() =>
+  (store.videoJobs || [])
+    .filter(j => ACTIVE_JOB_STATUSES.includes(j.status))
+    .slice()
+    .sort((a, b) => String(a.created_at || '').localeCompare(String(b.created_at || ''))),
+)
+const queue = computed(() => {
+  const b = store.videoBatch
+  if (b && (b.status === 'running' || b.status === 'awaiting_approval')) return b
+  const jobs = activeJobs.value
+  if (!jobs.length) return null
+  const first = jobs[0]
+  return {
+    id: null,
+    mode: 'active',
+    recovered: true,
+    status: 'running',
+    total: jobs.length,
+    current_index: 0,
+    completed: 0,
+    shot_ids: jobs.map(j => j.shot_id),
+    results: {},
+    current_shot_id: first.shot_id,
+    job_id: first.id,
+    current_job: first,
+    active_jobs: jobs,
+    stage_label: jobs.length > 1 ? `${jobs.length} 个片段在途` : (first.stage_label || '生成中'),
+    progress: jobs.length ? Math.max(0, Math.min(1, Number(first.progress || 0) / jobs.length)) : 0,
+    elapsed_sec: first.elapsed_sec ?? null,
+    stuck: jobs.some(j => j.stuck),
+    stuck_reason: (jobs.find(j => j.stuck) || {}).stuck_reason || '',
+    error: null,
+    created_at: first.created_at,
+  }
+})
+const cardByShot = computed(() => {
+  const m = new Map()
+  for (const c of cards.value) m.set(c.head.id, c)
+  return m
+})
+const queueItems = computed(() => {
+  const q = queue.value
+  if (!q) return []
+  if (Array.isArray(q.active_jobs) && q.active_jobs.length) {
+    return q.active_jobs.map(j => ({
+      key: j.id || j.shot_id,
+      shotId: j.shot_id,
+      card: cardByShot.value.get(j.shot_id) || null,
+      state: 'active',
+      label: j.stage_label || '生成中',
+      job: j,
+    }))
+  }
+  const results = q.results || {}
+  const hasResult = sid => Object.prototype.hasOwnProperty.call(results, sid)
+  const awaiting = q.status === 'awaiting_approval'
+  return (q.shot_ids || []).map((sid, idx) => {
+    const card = cardByShot.value.get(sid) || null
+    if (sid === q.current_shot_id && awaiting) {
+      return { key: sid, shotId: sid, card, state: 'await', label: '等待确认' }
+    }
+    if (sid === q.current_shot_id) {
+      return { key: sid, shotId: sid, card, state: 'current', label: q.stage_label || '生成中' }
+    }
+    if (hasResult(sid)) return { key: sid, shotId: sid, card, state: 'done', label: '已出片' }
+    return { key: `${sid}:${idx}`, shotId: sid, card, state: 'waiting', label: '排队' }
+  })
+})
+const queueDone = computed(() => {
+  const q = queue.value
+  if (!q) return 0
+  return q.completed ?? Object.keys(q.results || {}).length
+})
+const queuePos = computed(() => {
+  const q = queue.value
+  if (!q) return 0
+  return Math.min((q.current_index ?? 0) + 1, q.total || 0)
+})
+const queuePercent = computed(() => {
+  const q = queue.value
+  if (!q) return 0
+  return Math.max(0, Math.min(100, Math.round(Number(q.progress || 0) * 100)))
+})
+const queueTitle = computed(() => (queue.value?.mode === 'active' ? '在途任务' : '出片队列'))
+const queueSummary = computed(() => {
+  const q = queue.value
+  if (!q) return ''
+  const job = q.current_job
+  const elapsed = job?.elapsed_sec ?? q.elapsed_sec
+  const wait = elapsed != null ? ` · 已等待 ${fmtDuration(elapsed)}` : ''
+  if (q.mode === 'active') {
+    const actives = (q.active_jobs || []).length || 1
+    if (actives > 1) return `${actives} 个片段在途 · 每 3 秒自动刷新`
+    return `${job?.stage_label || q.stage_label || '生成中'}${wait}`
+  }
+  const total = q.total || 0
+  if (q.status === 'awaiting_approval') {
+    return `已完成 ${queueDone.value}/${total} · 当前第 ${queuePos.value} 个等待确认`
+  }
+  return `已完成 ${queueDone.value}/${total} · 当前第 ${queuePos.value} 个 · ${q.stage_label || '生成中'}${wait}`
+})
+function queueShotLabel(it) {
+  const c = it.card
+  return c ? `片段 ${String(c.no).padStart(2, '0')}` : '片段'
+}
+function jumpQueueItem(it) {
+  const c = it.card
+  if (!c) return
+  if (c.episode !== ep.value?.id) {
+    notify('该片段在其他分集，请先进入对应分集', 'info')
+    return
+  }
+  selectCard(c)
+}
+const queueBusy = ref(false)
+async function queueAction(cmd) {
+  if (!queue.value?.id || queueBusy.value) return
+  queueBusy.value = true
+  try { await batchCommand(cmd) } finally { queueBusy.value = false }
+}
+async function abortQueue() {
+  if (!queue.value?.id || queueBusy.value) return
+  if (!armed['queue-abort']) { arm('queue-abort'); return }
+  disarm('queue-abort')
+  queueBusy.value = true
+  try { await batchCommand('abort') } finally { queueBusy.value = false }
 }
 
 // 资产 chip：从片段全部文本扫 @名(char_xxx)/@名(loc_xxx)
@@ -228,17 +374,14 @@ function sceneAnchorOf(c) {
 }
 
 // ---------------------------------------------------------------------
-// 出片流程闸门（J4）：剧本 → 分镜 → 提示词批准 → 可出片。
-// 学即梦：没有完成上一步，下一步不放行——「可出片」在本集全部片段
-// 的提示词都批准之前始终是锁定态，光标和按钮都过不去。
+// ---------------------------------------------------------------------
+// 出片流程状态：剧本 → 分镜 → 可出片。提示词审批只约束 Agent，用户界面不展示审阅状态。
 // ---------------------------------------------------------------------
 const gate = computed(() => {
   const cs = ep.value?.cards || []
   const total = cs.length
-  const approved = cs.filter(c => isApprovedOf(c)).length
   const scripted = (store.versions || []).length > 0
   const boarded = cards.value.length > 0
-  const allApproved = total > 0 && approved === total
   const steps = [
     {
       key: 'script', label: '剧本',
@@ -251,25 +394,40 @@ const gate = computed(() => {
       note: boarded ? `${total} 个片段` : '先拆解镜头',
     },
     {
-      key: 'approve', label: '提示词批准',
-      state: !boarded ? 'locked' : allApproved ? 'done' : approved > 0 ? 'partial' : 'todo',
-      note: boarded ? `${approved}/${total} 已批准` : '先完成分镜',
-    },
-    {
       key: 'render', label: '可出片',
-      state: boarded && allApproved ? 'ready' : 'locked',
-      note: boarded && allApproved ? '全部就绪' : '批准全部提示词后解锁',
+      state: boarded ? 'ready' : 'locked',
+      note: boarded ? '可直接出片' : '先完成分镜',
     },
   ]
-  return { steps, total, approved, allApproved }
+  return { steps, total, boarded }
 })
 const showGate = computed(() => cards.value.length > 0 || (store.versions || []).length > 0)
 
 // 合成全片（即梦分镜页顶栏同款）：把已出片段拼成整集成片（配音/字幕按设置）。
-// 闸门未过（提示词没批全）时禁用；没有已出片段由 startFinalize 自己提示。
+// 有分镜就能合成，不再要求提示词全部点过批准；没有已出片段由 startFinalize 自己提示。
 const finalizing = computed(() => store.videoFinalize?.status === 'running')
+// 最新合成好的合集成片（用于「下载合集」入口）；页面刷新后 pollFinalize 也会恢复。
+const finalFilm = computed(() => {
+  const rec = store.videoFinalize
+  if (!rec || rec.status !== 'succeeded') return null
+  const res = rec.result || {}
+  const assetId = res.video_asset_id
+    || (String(rec.id || '').startsWith('asset:') ? String(rec.id).slice(6) : '')
+  const url = res.video_url || (assetId ? `/api/assets/file/${assetId}` : '')
+  if (!url) return null
+  return { assetId, url, episode: res.episode }
+})
+const finalDownloadUrl = computed(() =>
+  finalFilm.value?.assetId
+    ? `/api/assets/${encodeURIComponent(finalFilm.value.assetId)}/download`
+    : (finalFilm.value?.url || ''))
+const finalDownloadName = computed(() => {
+  const project = (store.projects || []).find(p => p.id === store.pid)
+  const ep = finalFilm.value?.episode
+  return `成片·${project?.title || '合集'}${ep != null ? `·第${ep}集` : ''}.mp4`
+})
 function composeAll() {
-  if (!gate.value.allApproved || finalizing.value) return
+  if (!gate.value.boarded || finalizing.value) return
   startFinalize()
   ensureFinalizePolling()
 }
@@ -315,9 +473,23 @@ function moneyAct(c, kind, fn) {
 // ---------------------------------------------------------------------
 // 整集连播播放器：已出片片段按顺序接力，章节刻度；点胶片条/卡片跳位
 // ---------------------------------------------------------------------
+function clipDownloadName(c) {
+  const subject = String(c?.head?.subject || '').replace(/[\\/:*?"<>|\r\n]+/g, ' ').trim().slice(0, 40)
+  const no = String(c?.no || 0).padStart(2, '0')
+  return `片段${no}${subject ? `_${subject}` : ''}.mp4`
+}
+function clipDownloadUrl(c) {
+  const job = latestJob(c.head.id)
+  if (!job || job.status !== 'succeeded' || !job.video_url) return ''
+  const qs = new URLSearchParams({ name: clipDownloadName(c) })
+  return `/api/projects/${encodeURIComponent(store.pid || '')}/video/jobs/${encodeURIComponent(job.id)}/download?${qs}`
+}
 const clips = computed(() => {
   const cs = (ep.value?.cards || []).filter(c => playableUrl(c))
-  return cs.map(c => ({ key: c.key, no: c.no, url: playableUrl(c), sec: groupTotal(c) }))
+  return cs.map(c => ({
+    key: c.key, no: c.no, url: playableUrl(c), sec: groupTotal(c),
+    dl: clipDownloadUrl(c), dlName: clipDownloadName(c),
+  }))
 })
 const segStart = computed(() => {
   const out = []
@@ -331,61 +503,262 @@ const totalSec = computed(() =>
     : 0)
 
 const videoEl = ref(null)
+const scrubEl = ref(null)
 const idx = ref(0)
 const playing = ref(false)
 const muted = ref(false)
 const curIn = ref(0)          // 当前片段内秒数
+const scrubbing = ref(false)   // 正在拖动进度条
+const scrubTime = ref(0)       // 拖动中的全局目标秒数
 const cur = computed(() => (segStart.value[idx.value] ?? 0) + curIn.value)
+const displayCur = computed(() => (scrubbing.value ? scrubTime.value : cur.value))
+const displayPct = computed(() =>
+  totalSec.value > 0
+    ? Math.min(100, Math.max(0, (displayCur.value / totalSec.value) * 100))
+    : 0)
+// 连播接力状态：切到下一段时暂停事件/旧播放 promise 不能把 playing 意图打掉。
+let mediaEpoch = 0
+let awaitingMedia = false
+let pendingPlay = false
+let pendingSeek = null
+let scrubPointerId = null
+let scrubStartX = 0
+let scrubMoved = false
+let scrubWasPlaying = false
+
+function attemptPlay(v) {
+  if (!v || !playing.value) return
+  const epoch = mediaEpoch
+  try {
+    const p = v.play()
+    if (p && typeof p.catch === 'function') {
+      p.catch(() => { if (epoch === mediaEpoch) playing.value = false })
+    }
+  } catch {
+    if (epoch === mediaEpoch) playing.value = false
+  }
+}
+
+function finishPendingMedia(v) {
+  const epoch = mediaEpoch
+  awaitingMedia = false
+  if (pendingSeek != null) {
+    const target = pendingSeek
+    pendingSeek = null
+    try { v.currentTime = target } catch { /* metadata 未就绪时忽略 */ }
+    curIn.value = target
+  } else {
+    curIn.value = 0
+  }
+  const shouldPlay = pendingPlay && playing.value
+  pendingPlay = false
+  if (shouldPlay && epoch === mediaEpoch) attemptPlay(v)
+}
+
+function onLoadedMetadata() {
+  const v = videoEl.value
+  if (!v) return
+  if (!awaitingMedia && !pendingPlay && pendingSeek == null) return
+  finishPendingMedia(v)
+}
 
 function clipOfCard(key) { return clips.value.findIndex(c => c.key === key) }
 watch(card, c => {
   const i = c ? clipOfCard(c.key) : -1
-  if (i >= 0 && i !== idx.value) { idx.value = i; curIn.value = 0 }
+  if (i >= 0 && i !== idx.value) {
+    idx.value = i
+    curIn.value = 0
+  }
 })
-watch(idx, async () => {
-  await nextTick()
-  const v = videoEl.value
-  if (!v) return
-  v.currentTime = 0
-  curIn.value = 0
-  if (playing.value) v.play().catch(() => { playing.value = false })
+watch(idx, (n, o) => {
+  if (o === undefined || n === o) return
+  mediaEpoch += 1
+  if (!awaitingMedia) {
+    awaitingMedia = true
+    pendingSeek = null
+    pendingPlay = playing.value
+  }
+  const epoch = mediaEpoch
+  // 同一 URL / 已缓存时 loadedmetadata 可能不重复触发，兜底一拍直接完成接力。
+  nextTick(() => {
+    if (epoch !== mediaEpoch) return
+    const v = videoEl.value
+    if (v && v.readyState >= 1) finishPendingMedia(v)
+  })
 })
 function onTimeUpdate() { curIn.value = videoEl.value?.currentTime || 0 }
 function onEnded() {
-  if (idx.value < clips.value.length - 1) idx.value += 1
-  else playing.value = false
+  if (idx.value < clips.value.length - 1) {
+    // 保持 playing=true；watch(idx) 会在新片段元数据就绪后自动续播。
+    idx.value += 1
+  } else {
+    playing.value = false
+    awaitingMedia = false
+    pendingPlay = false
+    pendingSeek = null
+  }
 }
 function togglePlay() {
   const v = videoEl.value
   if (!v) return
-  if (v.paused) { playing.value = true; v.play().catch(() => { playing.value = false }) }
-  else { v.pause(); playing.value = false }
+  if (playing.value) {
+    // 暂停意图（含仍在校验媒体就绪的瞬间）：旧播放 promise 不允许再改回 playing。
+    playing.value = false
+    pendingPlay = false
+    mediaEpoch += 1
+    if (!v.paused) v.pause()
+    return
+  }
+  playing.value = true
+  if (v.readyState >= 1) {
+    if (awaitingMedia) finishPendingMedia(v)
+    else attemptPlay(v)
+  } else {
+    pendingPlay = true
+  }
 }
 function toggleMute() {
   muted.value = !muted.value
   if (videoEl.value) videoEl.value.muted = muted.value
 }
-function seekGlobal(t) {
+function scrubTarget(t) {
   const cs = clips.value
-  if (!cs.length) return
+  if (!cs.length) return null
+  const total = totalSec.value
+  const clamped = Math.max(0, Math.min(Number(t) || 0, total))
   let i = cs.length - 1
   for (let k = 0; k < cs.length; k++) {
-    if (t < segStart.value[k] + cs[k].sec) { i = k; break }
+    if (clamped < segStart.value[k] + cs[k].sec) { i = k; break }
   }
-  const local = Math.max(0, Math.min(t - segStart.value[i], cs[i].sec - 0.1))
-  if (i === idx.value) {
-    if (videoEl.value) { videoEl.value.currentTime = local; curIn.value = local }
-  } else {
-    idx.value = i
-    nextTick(() => { if (videoEl.value) { videoEl.value.currentTime = local; curIn.value = local } })
-  }
-  if (!playing.value) togglePlay()
+  const local = Math.max(0, Math.min(clamped - segStart.value[i], Math.max(0, cs[i].sec - 0.05)))
+  return { i, local, global: segStart.value[i] + local }
 }
-function onScrubClick(e) {
-  const bar = e.currentTarget
-  const r = bar.getBoundingClientRect()
-  const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width))
-  seekGlobal(frac * totalSec.value)
+function applySeekTime(t, { play = false } = {}) {
+  const target = scrubTarget(t)
+  if (!target) return
+  const { i, local } = target
+  curIn.value = local
+  if (i === idx.value) {
+    const v = videoEl.value
+    if (v) { try { v.currentTime = local } catch { /* ignore */ } }
+    if (play) {
+      playing.value = true
+      if (v && v.readyState >= 1) {
+        if (awaitingMedia) finishPendingMedia(v)
+        else attemptPlay(v)
+      } else pendingPlay = true
+    }
+    return
+  }
+  awaitingMedia = true
+  pendingSeek = local
+  pendingPlay = play
+  playing.value = play
+  mediaEpoch += 1
+  idx.value = i
+}
+function previewScrub(t) {
+  const target = scrubTarget(t)
+  if (!target) return
+  scrubTime.value = target.global
+  curIn.value = target.local
+  if (target.i !== idx.value) {
+    awaitingMedia = true
+    pendingSeek = target.local
+    pendingPlay = false
+    playing.value = false
+    mediaEpoch += 1
+    idx.value = target.i
+    return
+  }
+  if (awaitingMedia) pendingSeek = target.local
+  const v = videoEl.value
+  if (v) { try { v.currentTime = target.local } catch { /* ignore */ } }
+}
+function eventScrubTime(e) {
+  const el = scrubEl.value
+  if (!el) return 0
+  const r = el.getBoundingClientRect()
+  const frac = Math.max(0, Math.min(1, (e.clientX - r.left) / (r.width || 1)))
+  return frac * totalSec.value
+}
+function onScrubDown(e) {
+  if (!clips.value.length) return
+  if (e.pointerType === 'mouse' && e.button !== 0) return
+  e.preventDefault()
+  scrubPointerId = e.pointerId
+  scrubStartX = e.clientX
+  scrubMoved = false
+  scrubWasPlaying = playing.value
+  scrubbing.value = true
+  // 拖动期间先暂停实际播放并保留“拖完是否续播”的意图
+  mediaEpoch += 1
+  pendingPlay = false
+  if (videoEl.value && !videoEl.value.paused) videoEl.value.pause()
+  playing.value = false
+  try { e.currentTarget.setPointerCapture?.(e.pointerId) } catch { /* ignore */ }
+  previewScrub(eventScrubTime(e))
+}
+function onScrubMove(e) {
+  if (!scrubbing.value) return
+  if (scrubPointerId != null && e.pointerId !== scrubPointerId) return
+  if (Math.abs(e.clientX - scrubStartX) > 3) scrubMoved = true
+  previewScrub(eventScrubTime(e))
+}
+function finishScrub(e) {
+  if (!scrubbing.value) return
+  if (e && scrubPointerId != null && e.pointerId !== scrubPointerId) return
+  if (e) {
+    try { e.currentTarget?.releasePointerCapture?.(e.pointerId) } catch { /* ignore */ }
+  }
+  // 点击进度条（未拖动）沿用“点哪播哪”；从暂停态拖动则保持暂停预览。
+  const shouldPlay = scrubWasPlaying || !scrubMoved
+  const target = scrubTarget(scrubTime.value)
+  scrubbing.value = false
+  scrubPointerId = null
+  if (!target) { playing.value = false; return }
+  scrubTime.value = target.global
+  curIn.value = target.local
+  if (target.i !== idx.value) {
+    awaitingMedia = true
+    pendingSeek = target.local
+    pendingPlay = shouldPlay
+    playing.value = shouldPlay
+    mediaEpoch += 1
+    idx.value = target.i
+    return
+  }
+  const v = videoEl.value
+  if (awaitingMedia) pendingSeek = target.local
+  if (v) { try { v.currentTime = target.local } catch { /* ignore */ } }
+  if (shouldPlay) {
+    playing.value = true
+    if (v && v.readyState >= 1) {
+      if (awaitingMedia) { pendingPlay = true; finishPendingMedia(v) }
+      else attemptPlay(v)
+    } else pendingPlay = true
+  } else {
+    playing.value = false
+    pendingPlay = false
+  }
+}
+function onScrubKey(e) {
+  if (!clips.value.length) return
+  let delta = 0
+  if (e.key === 'ArrowLeft') delta = -(e.shiftKey ? 5 : 1)
+  else if (e.key === 'ArrowRight') delta = e.shiftKey ? 5 : 1
+  else if (e.key === 'Home') { e.preventDefault(); applySeekTime(0, { play: playing.value }); return }
+  else if (e.key === 'End') {
+    e.preventDefault()
+    applySeekTime(Math.max(0, totalSec.value - 0.05), { play: playing.value })
+    return
+  }
+  if (!delta) return
+  e.preventDefault()
+  const base = scrubbing.value ? scrubTime.value : cur.value
+  const next = Math.max(0, Math.min(totalSec.value, base + delta))
+  scrubTime.value = next
+  applySeekTime(next, { play: playing.value })
 }
 // 拖动中抑制 click：拖完 0px 内才算点击（selectCard 开头判 dragged）
 const stripEl = ref(null)
@@ -427,7 +800,7 @@ function selectCard(c) {
   const i = clipOfCard(c.key)
   if (i >= 0 && i !== idx.value) {
     idx.value = i
-    nextTick(() => { if (videoEl.value) { videoEl.value.currentTime = 0; curIn.value = 0 } })
+    curIn.value = 0
   }
 }
 
@@ -497,15 +870,73 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
         >字幕{{ store.videoSubtitle ? '开' : '关' }}</button>
         <button
           class="g-final" type="button"
-          :class="{ ready: gate.allApproved }"
-          :disabled="!gate.allApproved || finalizing"
-          :title="gate.allApproved ? '把已出片的片段拼成成片（声音/字幕按左侧设置）' : '批准全部提示词后可合成全片'"
+          :class="{ ready: gate.boarded }"
+          :disabled="!gate.boarded || finalizing"
+          :title="gate.boarded ? '把已出片的片段拼成成片（声音/字幕按左侧设置）' : '先完成分镜再合成全片'"
           @click="composeAll"
         >
           <AppIcon name="film" /> {{ finalizing ? '合成中…' : '合成全片' }}
         </button>
+        <a
+          v-if="finalDownloadUrl" class="g-dl"
+          :href="finalDownloadUrl" :download="finalDownloadName"
+          :title="`下载合成好的整集成片（${finalDownloadName}）`"
+        >
+          <AppIcon name="download" /> 下载合集
+        </a>
       </span>
     </nav>
+
+    <!-- 出片队列：当前第几个、停在哪个阶段、等了多久、是否可能卡住 -->
+    <section v-if="queue" class="queue" aria-label="出片队列">
+      <div class="q-head">
+        <div class="q-title-wrap">
+          <span class="q-title">{{ queueTitle }}</span>
+          <span class="q-stage" :class="{ warn: queue.stuck || queue.status === 'awaiting_approval' }">
+            {{ queue.stage_label || '生成中' }}
+          </span>
+          <span class="q-sub">{{ queueSummary }}</span>
+        </div>
+        <span class="q-pct">{{ queuePercent }}%</span>
+      </div>
+      <div class="q-bar" role="progressbar" :aria-valuenow="queuePercent" aria-valuemin="0" aria-valuemax="100">
+        <i :style="{ width: queuePercent + '%' }"></i>
+      </div>
+      <div v-if="queue.stuck" class="q-alert">
+        <AppIcon name="warning" />
+        <span>{{ queue.stuck_reason }}</span>
+      </div>
+      <p v-else-if="queue.current_job?.error_message" class="q-note">{{ queue.current_job.error_message }}</p>
+      <div class="q-steps" role="list" aria-label="片段队列顺序">
+        <button
+          v-for="it in queueItems" :key="it.key"
+          class="q-step" :class="[it.state, { clickable: !!it.card }]"
+          type="button" role="listitem"
+          :title="it.card ? `${queueShotLabel(it)} ${it.card.head.subject || ''} · ${it.label}` : `片段 · ${it.label}`"
+          @click="jumpQueueItem(it)"
+        >
+          <span class="q-dot" aria-hidden="true"></span>
+          <span class="q-step-name">{{ queueShotLabel(it) }}</span>
+          <span class="q-step-state">{{ it.state === 'done' ? '✓' : it.label }}</span>
+        </button>
+      </div>
+      <div class="q-actions">
+        <span class="q-live">每 3 秒自动刷新</span>
+        <template v-if="queue.status === 'awaiting_approval' && queue.id">
+          <button class="q-btn" type="button" :disabled="queueBusy" @click="queueAction('reroll')">重出当前片段</button>
+          <button class="q-btn primary" type="button" :disabled="queueBusy" @click="queueAction('approve')">继续下一片段</button>
+        </template>
+        <button
+          v-if="queue.id"
+          class="q-btn danger" :class="{ armed: armed['queue-abort'] }"
+          type="button" :disabled="queueBusy"
+          title="终止后不再自动提交后续片段，已生成的片段会保留"
+          @click="abortQueue"
+        >
+          {{ armed['queue-abort'] ? '再点一次确认终止' : '终止批次' }}
+        </button>
+      </div>
+    </section>
 
     <div v-if="loadError" class="cl-error">{{ loadError }}（点刷新重试）</div>
 
@@ -531,8 +962,7 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
             <div class="sg-meta">
               <span class="sg-title">片段 {{ String(c.no).padStart(2, '0') }}</span>
               <span class="sg-sub">引用 {{ assetChipsOf(c).length }} 项资产 · 约 {{ groupTotal(c).toFixed(1) }} 秒 · {{ c.members.length }} 个分镜</span>
-              <span class="badge" :class="promptStatusBadge(c).cls">{{ promptStatusBadge(c).label }}</span>
-              <span class="badge" :class="videoBadge(c).cls" :title="latestJob(c.head.id)?.error_message || ''">{{ videoBadge(c).label }}</span>
+              <span class="badge" :class="videoBadge(c).cls" :title="jobHint(c)">{{ videoBadge(c).label }}</span>
             </div>
 
             <p v-if="latestJob(c.head.id)?.status === 'submission_unknown'" class="sg-sub">
@@ -599,7 +1029,7 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
                   </label>
                 </div>
                 <div
-                  class="beat-prompt" :title="approvalTitle(c) || '点击编辑并审阅提示词'"
+                  class="beat-prompt" title="点击编辑提示词"
                   @click.stop="openPromptEditor(c.head)"
                 >
                   <AssetRefText :text="m.video_prompt || ''" />
@@ -618,7 +1048,7 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
                 class="icon-btn" type="button"
                 :class="{ danger: armed[`r:${c.key}`] }"
                 :disabled="busy[`r:${c.key}`] || !shownPrompt(c.head)"
-                :title="armed[`r:${c.key}`] ? '再点一次就真的重出（会提交新任务）' : approvalTitle(c) || '重出该片段'"
+                :title="armed[`r:${c.key}`] ? '再点一次就真的重出（会提交新任务）' : '重出该片段'"
                 @click="moneyAct(c, 'r', () => rerollShot(c.head.id))()"
               >
                 <AppIcon name="refresh" />
@@ -627,7 +1057,7 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
                 class="small" type="button"
                 :class="{ danger: armed[`s:${c.key}`] }"
                 :disabled="busy[`s:${c.key}`] || !shownPrompt(c.head)"
-                :title="armed[`s:${c.key}`] ? '再点一次确认提交' : approvalTitle(c) || '480P 快速验证'"
+                :title="armed[`s:${c.key}`] ? '再点一次确认提交' : '480P 快速验证'"
                 @click="moneyAct(c, 's', () => submitSampleVideo(c.head))()"
               >
                 <AppIcon name="sparkle" /> {{ busy[`s:${c.key}`] ? '提交中' : (armed[`s:${c.key}`] ? '确认出样片？' : '生成样片') }}
@@ -636,11 +1066,19 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
                 class="small primary" type="button"
                 :class="{ danger: armed[`f:${c.key}`] }"
                 :disabled="busy[`f:${c.key}`] || !shownPrompt(c.head)"
-                :title="armed[`f:${c.key}`] ? '再点一次确认提交' : approvalTitle(c) || '提交正式出片'"
+                :title="armed[`f:${c.key}`] ? '再点一次确认提交' : '提交正式出片'"
                 @click="moneyAct(c, 'f', () => submitVideoJob(c.head))()"
               >
                 <AppIcon name="send" /> {{ busy[`f:${c.key}`] ? '提交中' : (armed[`f:${c.key}`] ? '确认出成片？' : '生成成片') }}
               </button>
+              <a
+                v-if="clipDownloadUrl(c)"
+                class="dl-action"
+                :href="clipDownloadUrl(c)" :download="clipDownloadName(c)"
+                :title="`下载片段 ${String(c.no).padStart(2, '0')}（${clipDownloadName(c)}）`"
+              >
+                <AppIcon name="download" /> 下载
+              </a>
               <span class="acts-note">约 {{ groupTotal(c).toFixed(1) }} 秒 · 样片为 480P 快速验证</span>
             </div>
           </article>
@@ -657,28 +1095,60 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
               :muted="muted"
               playsinline
               preload="metadata"
+              @loadedmetadata="onLoadedMetadata"
               @timeupdate="onTimeUpdate"
               @ended="onEnded"
-              @pause="playing = false"
-              @play="playing = true"
             />
             <div class="vp-chapter">
               第 {{ ep ? ep.no : 1 }} 集 · 当前片段 {{ String(clips[idx].no).padStart(2, '0') }} · 连播 {{ clips.length }} 段
             </div>
             <div class="vp-bar">
-              <button class="vp-play" type="button" @click="togglePlay">
+              <button
+                class="vp-play" type="button"
+                :title="playing ? '暂停连播' : '播放连播'"
+                :aria-label="playing ? '暂停连播' : '播放连播'"
+                @click="togglePlay"
+              >
                 <AppIcon :name="playing ? 'pause' : 'play'" />
               </button>
-              <div class="vp-scrub" @click="onScrubClick">
-                <span
-                  v-for="(c, i) in clips" :key="c.key"
-                  class="tick"
-                  :style="{ left: (segStart[i] / (totalSec || 1)) * 100 + '%' }"
-                />
-                <span class="fill" :style="{ width: (cur / (totalSec || 1)) * 100 + '%' }" />
+              <div
+                ref="scrubEl"
+                class="vp-scrub" :class="{ dragging: scrubbing }"
+                role="slider" tabindex="0"
+                :aria-label="`播放进度 ${fmt(displayCur)} / ${fmt(totalSec)}`"
+                :aria-valuemin="0" :aria-valuemax="Math.round(totalSec || 0)" :aria-valuenow="Math.round(displayCur)"
+                title="点击或拖动调整播放进度"
+                @pointerdown="onScrubDown"
+                @pointermove="onScrubMove"
+                @pointerup="finishScrub"
+                @pointercancel="finishScrub"
+                @keydown="onScrubKey"
+              >
+                <div class="vp-track">
+                  <span class="fill" :style="{ width: displayPct + '%' }" />
+                  <span
+                    v-for="(c, i) in clips" :key="c.key"
+                    class="tick"
+                    :style="{ left: (segStart[i] / (totalSec || 1)) * 100 + '%' }"
+                  />
+                </div>
+                <span class="vp-thumb" :style="{ left: displayPct + '%' }" />
               </div>
-              <span class="vp-time mono">{{ fmt(cur) }} / {{ fmt(totalSec) }}</span>
-              <button class="vp-mute" type="button" :title="muted ? '取消静音' : '静音'" @click="toggleMute">
+              <span class="vp-time mono">{{ fmt(displayCur) }} / {{ fmt(totalSec) }}</span>
+              <a
+                v-if="clips[idx].dl"
+                class="vp-dl"
+                :href="clips[idx].dl" :download="clips[idx].dlName"
+                :title="`下载当前片段（${clips[idx].dlName}）`"
+              >
+                <AppIcon name="download" /> 下载
+              </a>
+              <button
+                class="vp-mute" type="button"
+                :title="muted ? '取消静音' : '静音'"
+                :aria-label="muted ? '取消静音' : '静音'"
+                @click="toggleMute"
+              >
                 <AppIcon :name="muted ? 'minus' : 'sound'" />
               </button>
             </div>
@@ -707,8 +1177,6 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
             <AppIcon v-else name="film" />
           </span>
           <span class="strip-label">片段 {{ String(c.no).padStart(2, '0') }} · {{ groupTotal(c).toFixed(0) }}s</span>
-          <span class="dot" :class="promptStatusBadge(c).cls" title="提示词状态" />
-          <span class="dot v" :class="videoBadge(c).cls" title="出片状态" />
         </button>
       </footer>
     </template>
@@ -848,6 +1316,96 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
 .g-final:disabled { opacity: .45; cursor: not-allowed; }
 .g-final.ready { color: var(--ink); background: rgba(255, 255, 255, .1); }
 .g-final :deep(svg) { width: 12px; height: 12px; }
+.g-dl {
+  flex: none; display: inline-flex; align-items: center; gap: 6px;
+  height: 26px; padding: 0 10px; border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, .1); color: var(--ink);
+  text-decoration: none; font-size: 11.5px; white-space: nowrap;
+}
+.g-dl:hover { background: rgba(255, 255, 255, .16); color: var(--ink); }
+.g-dl :deep(svg) { width: 12px; height: 12px; }
+
+/* ---- 出片队列：位置 / 阶段 / 耗时 / 卡住提示 ---- */
+.queue {
+  flex: none;
+  display: flex; flex-direction: column; gap: 8px;
+  margin: 10px 16px 0; padding: 10px 12px 9px;
+  border: 1px solid var(--line); border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.q-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.q-title-wrap { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.q-title { font-size: 13px; font-weight: 600; color: var(--ink); }
+.q-stage {
+  font-size: 11px; padding: 2px 7px; border-radius: var(--radius-full);
+  background: color-mix(in oklch, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+.q-stage.warn {
+  background: color-mix(in oklch, var(--warn) 12%, transparent);
+  color: var(--warn);
+}
+.q-sub { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.q-pct { flex: none; font: 600 12px/1 var(--mono); color: var(--accent); }
+.q-bar { height: 4px; border-radius: 999px; background: rgba(255, 255, 255, .07); overflow: hidden; }
+.q-bar i {
+  display: block; height: 100%; border-radius: inherit; background: var(--accent);
+  transition: width 350ms var(--ease);
+}
+.q-alert {
+  display: flex; align-items: flex-start; gap: 6px;
+  padding: 6px 8px; border-radius: var(--radius-sm);
+  background: color-mix(in oklch, var(--warn) 10%, transparent);
+  color: var(--warn); font-size: 11.5px; line-height: 1.55;
+}
+.q-alert :deep(svg) { width: 12px; height: 12px; flex: none; margin-top: 2px; }
+.q-note { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--muted); }
+.q-steps { display: flex; flex-wrap: wrap; gap: 5px; }
+.q-step {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 8px; border: none; border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, .05); color: var(--muted);
+  font: inherit; font-size: 11px; cursor: default;
+}
+.q-step.clickable { cursor: pointer; }
+.q-step.clickable:hover { background: rgba(255, 255, 255, .1); color: var(--ink); }
+.q-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--dim); }
+.q-step-name { font: 10.5px/1 var(--mono); color: var(--dim); }
+.q-step-state { font-variant-numeric: tabular-nums; }
+.q-step.done .q-dot { background: var(--ok); }
+.q-step.done .q-step-state { color: var(--ok); }
+.q-step.current, .q-step.active {
+  background: color-mix(in oklch, var(--accent) 12%, transparent);
+  color: var(--ink);
+}
+.q-step.current .q-dot, .q-step.active .q-dot {
+  background: var(--accent); animation: queue-pulse 1.2s ease-in-out infinite;
+}
+.q-step.current .q-step-state, .q-step.active .q-step-state { color: var(--accent); }
+.q-step.await {
+  background: color-mix(in oklch, var(--warn) 10%, transparent);
+  color: var(--ink);
+}
+.q-step.await .q-dot { background: var(--warn); }
+.q-step.await .q-step-state { color: var(--warn); }
+.q-step.waiting { opacity: .72; }
+.q-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.q-live { margin-right: auto; font-size: 10.5px; color: var(--dim); }
+.q-btn {
+  height: 24px; padding: 0 9px; border: none; border-radius: var(--radius-full);
+  background: rgba(255, 255, 255, .06); color: var(--muted);
+  font: inherit; font-size: 11.5px; cursor: pointer;
+}
+.q-btn:hover:not(:disabled) { background: rgba(255, 255, 255, .12); color: var(--ink); }
+.q-btn:disabled { opacity: .5; cursor: not-allowed; }
+.q-btn.primary { background: var(--accent); color: #fff; }
+.q-btn.primary:hover:not(:disabled) { background: var(--accent); color: #fff; filter: brightness(1.08); }
+.q-btn.danger { color: var(--warn); }
+.q-btn.danger.armed {
+  background: color-mix(in oklch, var(--bad, #e5484d) 18%, transparent);
+  color: var(--bad, #e5484d);
+}
+@keyframes queue-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 
 .cl-body {
   flex: 1; min-height: 0;
@@ -861,11 +1419,22 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
   background: var(--surface); border: 1px solid var(--line);
   border-radius: var(--radius-lg); padding: 16px 18px;
   scroll-margin-top: 8px;
-  transition: border-color 150ms var(--ease), box-shadow 150ms var(--ease);
+  transition: border-color 160ms var(--ease), background-color 160ms var(--ease), box-shadow 160ms var(--ease);
+}
+.seg:not(.on):hover {
+  border-color: var(--line-strong);
+  background: color-mix(in oklch, var(--surface-2) 28%, var(--surface));
 }
 .seg.on {
-  border-color: var(--sel-line);
-  box-shadow: inset 3px 0 0 0 var(--sel-bar);
+  background: color-mix(in oklch, var(--accent) 4.5%, var(--surface));
+  border-color: color-mix(in oklch, var(--accent) 46%, var(--line));
+  box-shadow: 0 0 0 1px color-mix(in oklch, var(--accent) 14%, transparent),
+              0 12px 30px -26px color-mix(in oklch, var(--accent) 70%, transparent);
+}
+.seg.on .sg-title::before {
+  content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 8px;
+  border-radius: 50%; background: var(--accent); vertical-align: 2px;
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 16%, transparent);
 }
 .sg-meta { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
 .sg-title { font-size: 16px; font-weight: 700; color: var(--ink); }
@@ -923,6 +1492,14 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
 .icon-btn:hover { color: var(--ink); background: rgba(255, 255, 255, .12); }
 .icon-btn:disabled, .acts button:disabled { opacity: .45; cursor: not-allowed; }
 .acts button.danger { color: var(--bad); background: color-mix(in oklch, var(--bad) 14%, transparent); }
+.dl-action {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 9px; border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, .06); color: var(--ink);
+  font-size: 12px; text-decoration: none; white-space: nowrap;
+}
+.dl-action:hover { background: rgba(255, 255, 255, .12); color: var(--ink); }
+.dl-action :deep(svg) { width: 12px; height: 12px; }
 .acts-note { font-size: 11px; color: var(--dim); margin-left: auto; }
 .cards-empty { padding: 24px; text-align: center; color: var(--dim); font-size: 12.5px; }
 
@@ -943,12 +1520,44 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
 }
 .vp-play:hover, .vp-mute:hover { background: rgba(255, 255, 255, .12); }
 .vp-play :deep(svg), .vp-mute :deep(svg) { width: 12px; height: 12px; }
-.vp-scrub {
-  position: relative; flex: 1; height: 6px; border-radius: 3px;
-  background: var(--surface-2); cursor: pointer; overflow: hidden;
+.vp-dl {
+  flex: none; display: inline-flex; align-items: center; gap: 4px;
+  height: 28px; padding: 0 8px; border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, .06); color: var(--ink);
+  font-size: 11px; text-decoration: none; white-space: nowrap;
 }
-.vp-scrub .fill { position: absolute; inset: 0 auto 0 0; background: var(--gold); opacity: .8; }
-.vp-scrub .tick { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--bg); }
+.vp-dl:hover { background: rgba(255, 255, 255, .12); color: var(--ink); }
+.vp-dl :deep(svg) { width: 12px; height: 12px; }
+.vp-scrub {
+  position: relative; flex: 1; height: 24px; display: flex; align-items: center;
+  cursor: pointer; touch-action: none; user-select: none; border-radius: 6px;
+}
+.vp-scrub:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--accent-soft); }
+.vp-track {
+  position: relative; width: 100%; height: 4px; border-radius: 999px;
+  background: rgba(255, 255, 255, .12); overflow: hidden;
+  transition: height 140ms var(--ease), background-color 140ms var(--ease);
+}
+.vp-scrub:hover .vp-track, .vp-scrub.dragging .vp-track {
+  height: 6px; background: rgba(255, 255, 255, .16);
+}
+.vp-scrub .fill {
+  position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: inherit;
+  transition: width 80ms linear;
+}
+.vp-scrub.dragging .fill { transition: none; }
+.vp-scrub .tick { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(0, 0, 0, .42); }
+.vp-thumb {
+  position: absolute; top: 50%; width: 12px; height: 12px; margin-left: -6px;
+  border-radius: 50%; background: #fff; pointer-events: none;
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 28%, transparent), 0 2px 6px rgba(0, 0, 0, .4);
+  transform: translateY(-50%) scale(.55); opacity: 0;
+  transition: opacity 140ms var(--ease), transform 140ms var(--ease);
+}
+.vp-scrub:hover .vp-thumb, .vp-scrub.dragging .vp-thumb, .vp-scrub:focus-visible .vp-thumb {
+  opacity: 1; transform: translateY(-50%) scale(1);
+}
+.vp-scrub.dragging { cursor: grabbing; }
 .vp-time { font-size: 11px; color: var(--muted); flex: none; }
 .vp-none {
   flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -966,30 +1575,33 @@ const hasChatModel = computed(() => store.modelInfo?.available === true)
 }
 .strip:active { cursor: grabbing; }
 .strip-item {
-  position: relative; flex: none; display: flex; flex-direction: column; gap: 5px;
-  padding: 7px 8px; border-radius: var(--radius-md);
+  position: relative; flex: none; display: flex; flex-direction: column; gap: 6px;
+  padding: 6px; border-radius: 10px;
   border: none; background: transparent;
   color: var(--muted); font-size: 11.5px; cursor: pointer;
+  transition: background-color 160ms var(--ease), color 160ms var(--ease);
 }
-.strip-item:hover { background: rgba(255, 255, 255, .05); }
+.strip-item:hover { background: rgba(255, 255, 255, .045); }
 .strip-item.on {
-  background: var(--sel-bg);
+  background: transparent;
   color: var(--ink);
-  box-shadow: inset 0 2px 0 0 var(--sel-bar);
+  box-shadow: none;
 }
+.strip-item.on .strip-label { color: var(--ink); font-weight: 600; }
+.strip-item.on .thumb {
+  box-shadow: 0 0 0 2px var(--accent), 0 0 0 4px color-mix(in oklch, var(--accent) 16%, transparent);
+}
+.strip-item:not(.on):hover .thumb { opacity: .9; }
 .thumb {
   display: grid; place-items: center; width: 150px; height: 84px;
   border-radius: 6px; overflow: hidden; background: #000;
+  transition: box-shadow 160ms var(--ease), opacity 160ms var(--ease);
 }
 .thumb video { width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
 .thumb :deep(svg) { width: 22px; height: 22px; color: var(--dim); }
 .strip-label { white-space: nowrap; }
 /* 双状态点：左=提示词批准态，右=出片态 */
-.dot { position: absolute; top: 8px; left: 8px; width: 6px; height: 6px; border-radius: 50%; background: var(--dim); }
-.dot.ok { background: var(--ok); }
-.dot.warn { background: var(--warn); }
-.dot.bad { background: var(--bad); }
-.dot.v { left: auto; right: 8px; }
+/* 胶片条只保留缩略图与片段编号，不再叠状态小点 */
 
 @media (max-width: 1100px) {
   .cl-body { grid-template-columns: minmax(0, 1fr); overflow-y: auto; }

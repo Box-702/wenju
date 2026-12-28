@@ -34,9 +34,17 @@ const batch = computed(() => store.videoBatch)
 const batchProgress = computed(() => {
   const b = batch.value
   if (!b?.id) return ''
-  const done = Object.keys(b.results || {}).length
-  return `${done}/${b.total ?? shotCount.value}`
+  const done = b.completed ?? Object.keys(b.results || {}).length
+  const total = b.total ?? shotCount.value
+  const stage = b.stage_label || '生成中'
+  const elapsed = b.current_job?.elapsed_sec ?? b.elapsed_sec
+  const sec = elapsed == null ? '' : ` · 已等待 ${fmtDuration(elapsed)}`
+  return `${stage} · 已完成 ${done}/${total}${sec}`
 })
+function fmtDuration(value) {
+  const s = Math.max(0, Math.floor(Number(value) || 0))
+  return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`
+}
 
 async function decide(action) {
   if (busy.value) return
@@ -96,9 +104,10 @@ const batchFailNote = computed(() => batch.value?.error || '批次中断（常�
         <span v-if="filmPhase === 'error'" class="mono err">{{ filmError }}</span>
       </template>
       <template v-else-if="filmPhase === 'running' && !batchDone && !batchFailed">
-        <span class="mono run">生成中 {{ batchProgress }} 段 · 前一段完成自动接后一段</span>
+        <span class="mono run">{{ batchProgress }}</span>
         <span class="flex1"></span>
         <button class="btn ghost small" @click="goClips">看进度</button>
+        <span v-if="batch.stuck" class="mono run warn full">{{ batch.stuck_reason }}</span>
       </template>
       <template v-else-if="batchFailed">
         <span class="mono err">{{ batchFailNote }}</span>
@@ -124,9 +133,11 @@ h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--ink); }
 .ok { font-size: 11.5px; color: var(--ink); }
 .muted { font-size: 11.5px; color: var(--muted); }
 .desc { margin: 8px 0 10px; font-size: 12.5px; line-height: 1.7; color: var(--muted); }
-.actions { display: flex; align-items: center; gap: 8px; }
+.actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .film-row { margin-top: 2px; }
 .run { font-size: 12px; color: var(--muted); }
+.run.warn { color: var(--warn); }
+.run.full { flex-basis: 100%; line-height: 1.5; }
 .err { font-size: 11.5px; color: var(--ink); }
 .btn {
   padding: 7px 14px; border-radius: var(--radius-md); font-size: 12.5px;

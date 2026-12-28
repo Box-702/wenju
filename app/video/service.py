@@ -98,6 +98,8 @@ class BatchCreateRequest(BaseModel):
     resolution: str | None = Field(default=None, max_length=20)
     #: 只提交这一集的镜头（分集视频总览的「批量出片」）；不传 = 全片。
     episode_id: str | None = Field(default=None, max_length=80)
+    #: 批准卡上的「出片」按钮专用：只投用户刚批准过的单元，不把未批准的一起跑了。
+    approved_only: bool = False
 
 
 # ---------- Provider 解析与任务投递 ----------
@@ -426,8 +428,15 @@ def unit_approved(all_shots: list[Any], unit: dict[str, Any]) -> bool:
     return not any(m.get("prompt_status") == "needs_revision" for m in members)
 
 
-def submit_video_job(project_id: str, payload: VideoJobCreate) -> tuple[Any, bool]:
+def submit_video_job(
+    project_id: str, payload: VideoJobCreate, *, human: bool = False,
+) -> tuple[Any, bool]:
     """创建视频任务并投递（单镜提交与批量批次共用的入口）。
+
+    human=True 只给用户直接操作的 REST 入口：提示词审批是给 Agent 的权限护栏
+    （防止模型自作主张花钱），不是用户的闸门；用户自己点出片时按当前镜头
+    提示词提交即可，不要求 prompt_status=approved。Agent 工具链仍传默认
+    human=False，走 D-43 硬闸门（未批准 / 组内需修改 → 409）。
 
     返回 (任务, 是否新建)。**幂等由 claim 表保证**（`VideoJobClaim`，见 app/store.py）：
     同一镜头 + 同一意图在途期间，第二次请求命中既有 claim——
@@ -479,25 +488,27 @@ def submit_video_job(project_id: str, payload: VideoJobCreate) -> tuple[Any, boo
         if gid else [shot]
     # 组头的可提交提示词是折叠后的组提示词（unit_prompt 单一口径）；
     # 单镜走自己的 video_prompt。
-    approved_prompt = unit_prompt(shot)
-    if not approved_prompt:
+    current_prompt = unit_prompt(shot)
+    if not current_prompt:
         raise HTTPException(409, "该镜头还没有 Prompt，无法提交出片")
-    if shot.get("prompt_status") != "approved":
-        raise HTTPException(409, "该镜头的 Prompt 尚未批准，请先完成人工审阅")
-    if (payload.prompt or "").strip() != approved_prompt.strip():
+    if (payload.prompt or "").strip() != current_prompt.strip():
+        if human:
+            raise HTTPException(409, "提交内容与当前镜头 Prompt 不一致——请刷新页面后重试")
         raise HTTPException(409, "提交内容与该镜头已批准的 Prompt 不一致——改过内容需要重新批准")
-    # 组内有机位被标「需修改」就不投这一段（与批次同一口径，见 unit_approved）：
-    # 提交的是折叠后的组提示词，它覆盖组内全部机位——批了半段戏就提交
-    # 等于替用户做主。
-    if gid and len(members) > 1:
-        blocked = [str(m.get("id")) for m in members
-                   if m.get("prompt_status") == "needs_revision"]
-        if blocked:
-            raise HTTPException(
-                409,
-                f"这一段里有机位被标记为需要修改（{'、'.join(blocked)}），"
-                "先改完再出片——提交的提示词覆盖整段，半段没批不该发出去。",
-            )
+    if not human:
+        # Agent 工具链的权限护栏（D-43）：只能提交已批准提示词。
+        if shot.get("prompt_status") != "approved":
+            raise HTTPException(409, "该镜头的 Prompt 尚未批准，请先完成人工审阅")
+        # 组内有机位被标「需修改」就不投这一段（与批次同一口径，见 unit_approved）：
+        if gid and len(members) > 1:
+            blocked = [str(m.get("id")) for m in members
+                       if m.get("prompt_status") == "needs_revision"]
+            if blocked:
+                raise HTTPException(
+                    409,
+                    f"这一段里有机位被标记为需要修改（{'、'.join(blocked)}），"
+                    "先改完再出片——提交的提示词覆盖整段，半段没批不该发出去。",
+                )
 
     # 时长：显式 > 导演（组=各机位之和）> 节奏默认（按本场 pacing + 项目改编类型给的建议值）。
     # 短剧项目默认 4–5 秒一镜——短视频时代的注意力只给开头三秒，不能用电影的
@@ -1097,8 +1108,8 @@ def cancel_video_job(job_id: str) -> dict[str, Any]:
     }
 
 
-def retry_video_job(job_id: str) -> dict[str, Any]:
-    """只重试仍对应当前集已批准提示词的失败任务。"""
+def retry_video_job(job_id: str, *, human: bool = False) -> dict[str, Any]:
+    """重试失败任务。human=True（用户直接操作）只核对提示词/版本仍一致；Agent 仍要求已批准。"""
     store = deps.store()
     j = store.get_video_job(job_id)
     if not j:
@@ -1114,10 +1125,15 @@ def retry_video_job(job_id: str) -> dict[str, Any]:
     valid_versions = {v.id for v in store.list_video_versions(j.project_id, episode=active_episode)}
     if not valid_versions and version is not None:
         valid_versions = {version.id}
-    if (not unit or not unit_approved(shots, unit)
+    approved_ok = True if human else bool(unit and unit_approved(shots, unit))
+    if (not unit or not approved_ok
             or j.prompt.strip() != unit["prompt"].strip()
             or (j.version_id and j.version_id not in valid_versions)):
-        raise HTTPException(409, "旧任务的提示词已不是当前集已批准的内容，请重新审核后再提交")
+        raise HTTPException(
+            409,
+            "旧任务的提示词已不是当前集的内容，请刷新后重新提交" if human
+            else "旧任务的提示词已不是当前集已批准的内容，请重新审核后再提交",
+        )
     store.update_video_job(
         job_id, status="pending", error_message=None, video_url=None, finished_at=None
     )
@@ -1125,7 +1141,9 @@ def retry_video_job(job_id: str) -> dict[str, Any]:
     return {"id": job_id, "status": "pending"}
 
 
-def reroll_shot(project_id: str, shot_id: str, *, version_id: str | None = None) -> dict[str, Any]:
+def reroll_shot(
+    project_id: str, shot_id: str, *, version_id: str | None = None, human: bool = False,
+) -> dict[str, Any]:
     """单镜重出片（工作台「重新生成」按钮与修复工具链的后端底座）。
 
     语义（与对话工具 rerun_video 同口径，收编成 REST 可走的业务体）：
@@ -1186,13 +1204,13 @@ def reroll_shot(project_id: str, shot_id: str, *, version_id: str | None = None)
             latest = j
     if (latest is not None and latest.status in ("failed", "cancelled")
             and latest.prompt.strip() == unit["prompt"].strip()
-            and unit_approved(plan, unit)):
-        retry_video_job(latest.id)
+            and (human or unit_approved(plan, unit))):
+        retry_video_job(latest.id, human=human)
         return {"job_id": latest.id, "status": "pending", "reused": True,
                 "shot_id": shot_id, "unit_shot_id": head_id,
                 "note": "之前那次失败了，已重新排队"}
 
-    if head.get("prompt_status") != "approved":
+    if not human and head.get("prompt_status") != "approved":
         raise HTTPException(
             409,
             "该镜头所在片段的提示词还没批准，重出片前需要先批准"
@@ -1203,7 +1221,7 @@ def reroll_shot(project_id: str, shot_id: str, *, version_id: str | None = None)
     job, created = submit_video_job(project_id, VideoJobCreate(
         shot_id=head_id, provider=provider, model=model,
         prompt=unit["prompt"], version_id=version.id,
-    ))
+    ), human=human)
     note = (
         f"已提交重出片（{head_id}）"
         + ("——提交单位是整段片段，组内机位一起重出" if unit["group_id"] else "")
@@ -1303,8 +1321,12 @@ def _batch_submit(
     version_id: str | None,
     resolution: str | None = None,
     aspect_ratio: str | None = None,
+    *,
+    human: bool = False,
+    approved_only: bool = False,
 ) -> Any:
-    """构造批次提交回调，只为已批准 Prompt 的镜头创建任务。"""
+    """构造批次提交回调。用户直接操作（human）按当前提示词投；
+    Agent（human=False）或批准卡出片（approved_only）只投已批准 Prompt。"""
     store = deps.store()
 
     # 版本快照在批次启动时取一次：批次期间镜头计划不会变（改 Prompt 会开新版本）。
@@ -1322,8 +1344,11 @@ def _batch_submit(
     def _submit(shot_id: str) -> str | None:
         shot = next((s for s in shots if isinstance(s, dict) and s.get("id") == shot_id), None)
         unit = unit_by_id.get(shot_id)
-        if shot is None or not unit or not unit["prompt"] or shot.get("prompt_status") != "approved":
+        if shot is None or not unit or not unit["prompt"]:
             return None
+        if approved_only or not human:
+            if shot.get("prompt_status") != "approved":
+                return None
         try:
             job, _created = submit_video_job(project_id, VideoJobCreate(
                 shot_id=shot_id, provider=provider, model=model,
@@ -1343,7 +1368,7 @@ def _batch_submit(
                                  and str(s.get("scene_id") or "") == unit.get("scene_id", "")])
                     for u in (m.get("reference_images") or []) if u
                 )),
-            ))
+            ), human=human)
             return job.id
         except Exception as e:  # noqa: BLE001
             log.warning("批次提交镜头 %s 失败：%s", shot_id, e)
@@ -1394,8 +1419,14 @@ def prepare_voice_samples(
         return []
 
 
-def generate_batch(project_id: str, payload: BatchCreateRequest) -> dict[str, Any]:
-    """按最新视频版本的镜头计划批量生成。串行推进，前镜成片自动作为后镜接力参考。"""
+def generate_batch(
+    project_id: str, payload: BatchCreateRequest, *, human: bool = False,
+) -> dict[str, Any]:
+    """按最新视频版本的镜头计划批量生成。串行推进，前镜成片自动作为后镜接力参考。
+
+    human=True 只给用户直接操作的 REST 入口：不要求提示词已批准（审批是 Agent
+    权限护栏）；Agent 工具链传默认 False，仍只投 unit_approved 的单元。
+    """
     store = deps.store()
     project = store.get_project(project_id)
     if project is None:
@@ -1481,11 +1512,17 @@ def generate_batch(project_id: str, payload: BatchCreateRequest) -> dict[str, An
             done_here.add(j.shot_id)
     units = [
         u for u in units_all
-        if u["prompt"] and unit_approved(version.shots, u) and u["shot_id"] not in done_here
+        if u["prompt"]
+        and (unit_approved(version.shots, u) if (payload.approved_only or not human) else True)
+        and u["shot_id"] not in done_here
     ]
     shot_ids = [u["shot_id"] for u in units]
     if not shot_ids:
-        raise HTTPException(400, "还没有批准任何视频 Prompt，请先逐镜编辑并批准")
+        raise HTTPException(
+            400,
+            "这一集还没有可生成的镜头（都有成片了）" if human
+            else "还没有批准任何视频 Prompt，请先逐镜编辑并批准",
+        )
 
     # 出片前体检（2026-11-26）：单元检查只查本批要提交的，内容检查看全部
     # （OS/标题/地点是全局属性，只看待投子集会误报）。blocker（生成单元
@@ -1522,7 +1559,8 @@ def generate_batch(project_id: str, payload: BatchCreateRequest) -> dict[str, An
 
     batch = deps.batch_manager().start(
         project_id, shot_ids, payload.mode,
-        _batch_submit(project_id, provider, model, version.id, payload.resolution, payload.aspect_ratio),
+        _batch_submit(project_id, provider, model, version.id, payload.resolution,
+                      payload.aspect_ratio, human=human, approved_only=payload.approved_only),
     )
     if batch.status == "failed":
         raise HTTPException(500, batch.error or "批次启动失败")

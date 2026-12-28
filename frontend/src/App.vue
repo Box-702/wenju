@@ -63,7 +63,7 @@ watch(
   },
 )
 
-/** 保存提示词审阅结果（编辑器在 App 层，右侧栏与分镜页共用同一份）。 */
+/** 保存提示词修改（编辑器在 App 层，右侧栏与分镜页共用同一份）。 */
 async function onPromptReview(payload) {
   await saveShotPrompt(payload, payload.decision, payload.prompt_review_note)
 }

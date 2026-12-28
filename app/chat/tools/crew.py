@@ -264,18 +264,40 @@ def build(ctx: ToolContext) -> list:
 
             bds = [SceneBreakdown.model_validate(b) for b in breakdowns_data]
             sg = StyleGuide.model_validate(style_data) if style_data else None
+            dp_language = language_for(target_provider, script.language)
             voice_blocks = {}
             try:
                 from ...media.audio_design import build_voice_blocks
                 from ...media.casting import cast_and_persist
 
-                dp_language = language_for(target_provider, script.language)
                 cast = cast_and_persist(store, p.id, script)
                 voice_blocks = build_voice_blocks(
                     script, style_data or {}, cast=cast, language=dp_language,
                 )
             except Exception:
                 voice_blocks = {}
+            from ...crew.action_director import run_action_director
+
+            action_note = ""
+            action_result = run_action_director(
+                llm, script, breakdowns=bds, style_guide=sg, language=dp_language,
+            )
+            if action_result.success and isinstance(action_result.data, list):
+                bds = action_result.data
+                act_meta = action_result.metadata or {}
+                if act_meta.get("action_scenes"):
+                    action_note = action_result.summary
+                if act_meta.get("changed"):
+                    by_scene = {bd.scene_id: bd.model_dump() for bd in bds}
+                    all_bd = store.get_version_breakdown(version.id) or []
+                    merged, seen = [], set()
+                    for item in all_bd:
+                        sid = str(item.get("scene_id") or "") if isinstance(item, dict) else ""
+                        merged.append(by_scene.get(sid, item))
+                        if sid:
+                            seen.add(sid)
+                    merged.extend(by_scene[bd.scene_id] for bd in bds if bd.scene_id not in seen)
+                    store.set_version_breakdown(version.id, merged)
             result = run_dp(
                 llm, script, breakdowns=bds, style_guide=sg,
                 target_provider=target_provider, provider_label=provider_label,
@@ -292,16 +314,19 @@ def build(ctx: ToolContext) -> list:
                     for s in result.data
                 ]
                 previous = ctx.active_video_version(p)
+                notes = f"{result.summary}；生成后需逐镜人工批准，才能提交视频任务。"
+                if action_note:
+                    notes = f"{action_note}；{notes}"
                 store.create_video_version(
                     project_id=p.id,
                     shots=shots_data,
                     source_type="agent",
                     label=f"视频提示词待审阅·第{active}集",
-                    notes=f"{result.summary}；生成后需逐镜人工批准，才能提交视频任务。",
+                    notes=notes,
                     parent_version_id=previous.id if previous else None,
                     episode=active,
                 )
-            return result.summary
+            return f"{action_note}；{result.summary}" if action_note else result.summary
 
         task_id = runner.start("摄影指导", _run, project_id=p.id) if runner else "local"
         ctx.collector["payloads"].append({

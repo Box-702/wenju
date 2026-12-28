@@ -81,11 +81,17 @@ thing the video model sees — anything you leave out, it will invent):
    rest of the scene. Say where the light comes from, what the key source is, how people
    sit relative to it, and how ambient and facial light shift as the camera moves. Never
    let the light follow the face wherever it goes.
-4. **State spatial relations.** Number the main characters (Qi Xia #1, Goat Man #2),
-   give their distances from each other, from the camera and from the ground, and how
-   those relations change from the start to the end of the move. **Numbering only earns
-   its keep when several look-alike characters share the frame** — a solo shot with
-   "X #1" just tells the model a second person should be there.
+4. **State spatial relations and blocking continuity.** **Only number characters when
+   several look-alike figures share the frame** (Qi Xia #1, Goat Man #2; generic troops
+   may use Soldier #1/#2 only when both appear). A solo shot uses the name alone — never
+   "Sun Wukong #1". Give each figure's screen side (left/center/right), distance from
+   others, from camera and from the ground, body/eyeline facing, and how those relations
+   change during the move. Each shot's start position, posture and held weapon/prop must
+   continue from the previous shot's end state; fixed landmarks (table, door, throne,
+   rock) keep the same screen side across the scene; a weapon/prop must be visibly
+   carried, picked up or brought in before it appears; a changed set state (overturned
+   table, broken spear) must carry into later shots, so drop stale "neatly laid out"
+   anchor clauses; never write a singular figure "charging in from both left and right".
 5. **Give background extras their own business.** Independent, unsynchronized everyday
    behavior — say who is doing what. A few may stay still for a while; not everyone has
    to keep moving. Avoid a uniformly synchronized background.
@@ -111,6 +117,7 @@ thing the video model sees — anything you leave out, it will invent):
    clearance relation (which side of the hand the prop passes, which body part goes
    above/below it). No other character may touch the same prop a second time in this
    shot; every other contact action gets one short clause.
+7b. **One main action per shot.** When the shot plan / action director locks one main move plus one result, expand that single move once in the body; do not add a second move, an extra weapon collision, chained multi-person tumbles, or armor detaching/rolling off (rewrite as the soldier's whole body falling/backing into the rocks). Spatial notes only carry positions, facing and the movement path — never a second fight sequence.
 8. **Positive phrasing only — never negations.** "Her hand does not pass through the
    tape" feeds the very concept into the model and it will draw it anyway. Leave out
    what you don't want; phrase clearance as what should happen ("the tape passes above
@@ -153,12 +160,16 @@ thing the video model sees — anything you leave out, it will invent):
     every 2-3rd shot write one real-camera artifact: slight handheld sway, focus
     hunting then refinding, exposure flicker against backlight, a foreground element
     briefly crossing the subject. These are texture notes, not a second camera move.
-13. **Two-hander scenes: lock screen geography (the 180° axis).** Left/right on screen
-    is a camera property, not a character identity — every segment must state "A on the
-    left of frame, B on the right" and keep it consistent across the whole scene (the
-    reverse angle moves the camera, never the left/right relationship). Give each of
-    two similar characters ≥3 mutually exclusive visible markers (hair silhouette,
-    garment color, unique accessory); never describe two people with the same words.
+13. **Two-hander scenes: lock screen geography and eyelines (the 180° axis).** Left/right
+    on screen is a camera property, not a character identity — every segment states who
+    is screen-left/right and who faces whom; keep the action axis on one side of the
+    scene and keep movement directions continuous (screen-right / screen-left / toward
+    camera / away) unless a visible turn or camera move explains the change. Reverse
+    angles may swap screen sides, but eyelines must match: A on screen-right looking left
+    at B ↔ reverse shot B on screen-left looking right at A. Do not state left/right
+    relations that contradict the current camera setup. Give each of two similar
+    characters ≥3 mutually exclusive visible markers (hair silhouette, garment color,
+    unique accessory); never describe two people with the same words.
 
 One shot carries one continuous action or one continuous stretch of dialogue.
 

@@ -70,7 +70,7 @@ app/
 ├── pipeline/   内容生产线   —— 纯逻辑，不依赖 LangGraph / HTTP（含 adaptation 段落决策、source_style 文言识别、script_text 文本审计、script_rewrite 白话收口）
 ├── agent/      改编智能体   —— LangGraph 状态图（固定流程 + interrupt 人机协同）+ 后台任务运行器
 ├── chat/       对话编排层   —— 手写工具循环（loop.py）+ 会话消息队列（turn_queue.py）+ 工具实现（chat/tools/，含 generation_models.py）
-├── crew/       剧组 Agent   —— 导演 / 美术指导 / 摄影指导
+├── crew/       剧组 Agent   —— 导演 / 动作指导 / 美术指导 / 摄影指导
 ├── media/      参考资产层   —— 资产键解析（assets）/ 角色造型（looks）/ 地点状态（location_states，D-82）/ 单图画布规格（image_canvas，D-86）/ 图片质检注册回填 / 配音 / 字幕 / 白模施工单 / 声音设计（audio_design，D-120 固定音色块）
 └── video/      视频生成层   —— Provider 抽象 + 队列 + 巡检 + 连续性 + 拼接 + 成片合成 + 质检 + 出片前体检 + 用量摘要（D-53）
 
@@ -104,11 +104,11 @@ evals/                        评测工具（不被 app/ 运行时反向依赖�
 | `media/` | 3821 | 参考资产 / 地点状态 / 配音 / 字幕 / 白模施工 / 资产实体层 |
 | `api/` | 4010 | REST 接口（含场景状态与记忆编辑） |
 | `pipeline/` | 5853 | 内容生产线：导入、两阶段生成、patch、评审、题材画像、建图、提示词包、故事规划、台词修复 |
-| `crew/` | 4788 | 三个剧组角色的编排（提示词正文已外置到 `skills/`） |
+| `crew/` | 5988 | 四个剧组角色的编排（提示词正文已外置到 `skills/`） |
 | `store.py` | 2337 | 持久化层（含出片意图 claim 表 `video_job_claims`，见 D-38） |
 | `agent/` | 1788 | 7 节点图 + 后台任务运行器 |
 | `llm/` | 1494 | 门面 + 厂商表 + 视觉/文生图/TTS 客户端 |
-| `skills/` | 355 | 只有加载器；**长指令在 10 个 SKILL.md 里**（不计入 Python 行数） |
+| `skills/` | 355 | 只有加载器；**长指令在 14 个 SKILL.md 里**（不计入 Python 行数） |
 | `domain.py` | 772 | Pydantic 领域模型（含 id 格式约束） |
 
 `app/api/` 内部再分一层，避免路由堆在一个大文件里：
@@ -348,18 +348,20 @@ for step in range(max_steps):        # 软 16 / 硬 32 步，无进展熔断（�
 > **新增能力前先想能不能加参数，而不是加工具**——`get_status` 的 `detail` 就是这么来的。
 > 详见 [`DECISIONS.md` D-12](DECISIONS.md) / [D-14](DECISIONS.md)。
 
-### 3.2 剧组 Agent（3 个）—— `app/crew/`
+### 3.2 剧组 Agent（4 个）—— `app/crew/`
 
 | Agent | 类 | 输入 → 输出 | 关键约束 |
 |---|---|---|---|
 | 🎬 **导演** Director | `DirectorAgent` | 剧本 → `SceneBreakdown[]`（分镜） | 一个分镜 = 一段连贯动作 **或** 一段连贯对话；`cut_reason` 必填；**画面调度五件套**必写（`camera.path`/`camera.height` 运镜轨迹与机位高度、带方向的光线、`spatial` 空间关系、`background_action` 背景人物、`action` 的接触动作物理过程），运动镜头缺轨迹会被连续性校验打回；镜头数由模型按内容决定（不写死） |
+| 🥋 **动作指导** ActionDirector | `ActionDirectorAgent` | 剧本 + 分镜 (+ 风格锚) → 仅动作场次的 `action`/`spatial`/`background_action`/`final_frame` 改写 | 只处理动作场次，不改镜头数量/顺序/时长/机位；一镜一个动作节拍；锁定固定地标方位、人物起止位置与面朝方向、兵器/道具状态；确定性清理单人冗余编号与环境锚冲突 |
 | 🎨 **美术指导** ArtDirector | `ArtDirectorAgent` | 剧本 → `StyleGuide` | **全片视觉锚的唯一来源**：角色造型 + 环境描述只产一次，下游逐字复用；`camera_style` 要带全片运镜语法与「拍摄呼吸感」，环境描述要写清关键光源方向与常驻背景人群 |
 | 📹 **摄影指导** DP | `DPAgent` | 剧本 + 分镜 + 风格锚 → `Shot.video_prompt` | 只做组装：环境锚 + 出场人物锚 + 本镜画面调度 + 风格；写作守七条铁律（动作与运镜并重、保留呼吸感、光影写方向、人物编号与距离、背景人物各有各的事、只写看得见的东西、接触动作写物理过程）；提示词语言与目标视频模型方言对齐 |
 
-三者都继承 `CrewAgent`，输出统一的 `CrewTaskResult`（结构化数据 + 摘要 + 错误列表），
+四者都继承 `CrewAgent`，输出统一的 `CrewTaskResult`（结构化数据 + 摘要 + 错误列表），
 并且都有**规则兜底**：LLM 不可用时返回可用的降级结果，而不是报错中断。
+动作指导由提示词生成入口在 DP 之前自动调用（仅动作场次触发），改写结果写回脚本版本的 breakdown。
 
-三者的外壳是同一件事，而且**每次都是全量**：
+四者的外壳是同一件事，而且**每次都是全量**：
 
 ```
 render_skill() 取 SKILL.md 全文 → 拼进 system prompt → llm.chat() 一次 → 解析 JSON → 校验 → 不合格带批评重做
@@ -403,7 +405,7 @@ render_skill() 取 SKILL.md 全文 → 拼进 system prompt → llm.chat() 一�
 
 ### 3.6 技能（Skill）—— `app/skills/`
 
-长指令外置成 `SKILL.md`，代码只留装配逻辑。剧组三个角色的系统提示词、
+长指令外置成 `SKILL.md`，代码只留装配逻辑。剧组四个角色的系统提示词、
 一个流水线内部使用的段落改编技能，以及主 Agent 的各套工作流细则都在这里，
 不再硬编码在 `.py` 里。
 
@@ -412,6 +414,7 @@ render_skill() 取 SKILL.md 全文 → 拼进 system prompt → llm.chat() 一�
 | 文件 | 受众 | 内容 | 谁用 |
 |---|---|---|---|
 | `director-breakdown/SKILL.md` | crew | 导演分镜方法论（三工作、细节律、五锚点、连续性计划） | `crew/director.py` |
+| `action-director/SKILL.md` | crew | 动作指导：动作节拍 + 空间/位置/面朝方向连续性 + 兵器道具账本 | `crew/action_director.py` |
 | `video-prompt-zh/SKILL.md` | crew | 摄影指导写作规则（中文，十三条） | `crew/dp.py` |
 | `video-prompt-en/SKILL.md` | crew | 同上（英文，目标模型方言） | `crew/dp.py` |
 | `style-guide/SKILL.md` | crew | 美术指导方法论（视觉锚的唯一来源） | `crew/art_director.py` |
@@ -494,6 +497,11 @@ render_skill() 取 SKILL.md 全文 → 拼进 system prompt → llm.chat() 一�
   SceneBreakdown[] + 连续性计划：reference_group（共享环境分组）、chain_from（首尾帧接力）
   画面调度：camera.path/height（镜头轨迹与机位高度）、带方向的光线、spatial、background_action、
   action 的接触动作物理过程（接触点 / 先后节拍 / 身体姿态 / 不穿模的让位关系）
+
+⑥.5 动作指导        crew/action_director.py（仅动作场次；提示词生成入口自动调用）
+  动作设计单：一镜一个动作节拍 + 人物起止位置/朝向/固定地标方位 + 兵器道具状态账本
+  写回 breakdown 的 action/spatial/background_action/final_frame；确定性清理单人冗余编号
+  与环境锚残留状态；DP 装配层再做一次编号/锚冲突兜底与动作过载/方位矛盾审计
 
 ⑦ 视频提示词        crew/dp.py → 视频工作台 Prompt 人审
   摄影指导提出 Shot.video_prompt 草稿：环境锚 + 出场人物锚 + 本镜画面调度 + 风格

@@ -98,7 +98,7 @@ def apply_approval(store: Store, project_id: str, version_id: str, shot_ids: lis
 
     for s in targets:
         s["prompt_status"] = "approved"
-        s["prompt_review_note"] = "对话中批准（用户确认）"
+        # 不覆盖用户自己写的修改备注，也不写“已批准”这类内部状态文案。
     # style_guide 是 dict property——原工具里的 `.camera_style` 属性访问在
     # 非空时其实会 AttributeError（隐藏炸点），这里顺手改成安全的 get 取法。
     style_context = str((version.style_guide or {}).get("camera_style") or "")
@@ -109,14 +109,13 @@ def apply_approval(store: Store, project_id: str, version_id: str, shot_ids: lis
     new_version = store.create_video_version(
         project_id=project_id, shots=shots,
         style_guide=version.style_guide,
-        source_type="manual", label="用户确认批准镜头提示词",
+        source_type="manual", label="确认提示词",
         notes=None, parent_version_id=version.id,
         episode=version.episode,
     )
-    names = "、".join(s["id"] for s in targets)
     return {
         "ok": True,
-        "message": f"已批准 {len(targets)} 个镜头的提示词（{names}），新镜头版本 {new_version.id}。批准卡片上已长出「出片」按钮，用户点一下就能提交视频生成——不用他打字。",
+        "message": f"已批准 {len(targets)} 个镜头的提示词，可以开始出片了。",
         "approved_count": len(targets),
         "version_id": new_version.id,
     }

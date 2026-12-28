@@ -12,10 +12,12 @@ from __future__ import annotations
 import difflib
 import json
 import logging
+from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 
 from ..crew.dramaturgy import refresh_prompt_audits
@@ -544,7 +546,7 @@ def review_video_prompt(
     shot_id: str,
     payload: VideoPromptReview,
 ) -> dict[str, Any]:
-    """保存并审阅一个镜头的 Prompt，生成新的可回滚视频版本。"""
+    """保存一个镜头的提示词修改，生成新的可回滚视频版本。"""
     project = common.get_project(project_id)
     current = deps.store().get_video_version(version_id)
     if current is None or current.project_id != project_id:
@@ -611,9 +613,9 @@ def review_video_prompt(
                           script=sv.script if sv is not None else None)
 
     labels = {
-        "approve": "批准镜头提示词",
-        "needs_revision": "要求修改镜头提示词",
-        "save": "保存镜头提示词草稿",
+        "approve": "修改提示词",
+        "needs_revision": "修改提示词",
+        "save": "修改提示词",
     }
     label = labels[payload.decision]
     if params_changed:
@@ -676,8 +678,8 @@ def bulk_review_video_prompts(
                           script=sv.script if sv is not None else None)
 
     labels = {
-        "approve": "批量批准镜头提示词",
-        "needs_revision": "批量要求修改镜头提示词",
+        "approve": "批量修改提示词",
+        "needs_revision": "批量修改提示词",
     }
     version = deps.store().create_video_version(
         project_id=project_id,
@@ -706,11 +708,17 @@ def video_prompt_history(
     version_id: str,
     shot_id: str,
 ) -> dict[str, Any]:
-    """沿视频版本父链返回一个镜头的 Prompt 审阅历史与逐次差异。"""
+    """沿视频版本父链返回一个镜头的提示词修改历史与逐次差异。"""
     common.get_project(project_id)
     current = deps.store().get_video_version(version_id)
     if current is None or current.project_id != project_id:
         raise HTTPException(404, "视频版本不存在")
+
+    def _history_prompt(s: Any) -> str:
+        """与编辑器同口径：组头看折叠后的 group_prompt，单镜看 video_prompt。"""
+        if not isinstance(s, dict):
+            return ""
+        return str(s.get("group_prompt") or s.get("video_prompt") or "")
 
     history: list[dict[str, Any]] = []
     version = current
@@ -718,18 +726,19 @@ def video_prompt_history(
     while version and version.id not in seen:
         seen.add(version.id)
         shot = _shot_from_version(version, shot_id)
-        if shot is not None and shot.get("video_prompt"):
+        shot_prompt = _history_prompt(shot)
+        if shot is not None and shot_prompt:
             parent = (
                 deps.store().get_video_version(version.parent_version_id)
                 if version.parent_version_id
                 else None
             )
             previous_shot = _shot_from_version(parent, shot_id) if parent else None
-            previous_prompt = (previous_shot or {}).get("video_prompt", "")
+            previous_prompt = _history_prompt(previous_shot)
             diff_lines = list(
                 difflib.unified_diff(
                     previous_prompt.splitlines(),
-                    str(shot.get("video_prompt") or "").splitlines(),
+                    shot_prompt.splitlines(),
                     fromfile="上一版本",
                     tofile="当前版本",
                     lineterm="",
@@ -742,11 +751,11 @@ def video_prompt_history(
                     "label": version.label,
                     "source_type": version.source_type,
                     "created_at": version.created_at.isoformat(),
-                    "prompt": shot.get("video_prompt", ""),
+                    "prompt": shot_prompt,
                     "prompt_status": shot.get("prompt_status") or "needs_review",
                     "prompt_review_note": shot.get("prompt_review_note") or "",
                     "previous_prompt": previous_prompt,
-                    "prompt_changed": previous_prompt != shot.get("video_prompt", ""),
+                    "prompt_changed": previous_prompt != shot_prompt,
                     "diff": diff_lines,
                 }
             )
@@ -757,7 +766,7 @@ def video_prompt_history(
         )
 
     if not history:
-        raise HTTPException(404, "镜头不存在或没有 Prompt 审阅历史")
+        raise HTTPException(404, "镜头不存在或没有修改历史")
     return {"shot_id": shot_id, "version_id": version_id, "history": history}
 
 
@@ -854,10 +863,146 @@ def _job_usage(params: dict[str, Any]) -> dict[str, Any]:
     usage = params.get("usage")
     if isinstance(usage, dict) and usage:
         return usage
-    return _video_service.usage.fallback_usage(params)
+    # usage 是子模块，不是 service 模块的属性；旧任务没有 usage 时回退计数。
+    from ..video.usage import fallback_usage
+
+    return fallback_usage(params)
+
+
+# ---------------------------------------------------------------------
+# 出片队列/进度可见性（用户要求：调用视频接口后不能是黑盒）
+#
+# 任务状态本身落在 video_jobs；厂商进度（progress）和最近心跳（updated_at）
+# 只在 VideoJobManager 的内存态里。这里把两边拼成给前端轮询的只读视图：
+#   - 当前片段走到哪个阶段（提交中/服务商排队中/生成中…）
+#   - 当前片段已等待多久、批次已完成几个
+#   - 超过保守阈值标记 stuck，提示可能卡住（阈值远低于 20 分钟轮询窗口，
+#     避免厂商正常排队时误报，又能让长时间无进展的队列有出口）
+# ---------------------------------------------------------------------
+
+_ACTIVE_JOB_STATUSES = (
+    "pending", "submitting", "queued", "generating", "submission_unknown",
+)
+_JOB_STAGE_LABELS = {
+    "pending": "等待提交",
+    "submitting": "提交给服务商",
+    "queued": "服务商排队中",
+    "generating": "生成中",
+    "submission_unknown": "提交结果待核对",
+    "succeeded": "已出片",
+    "failed": "生成失败",
+    "cancelled": "已取消",
+}
+# 超过这个等待秒数仍停在原状态 → 提示可能卡住/排队较久。
+_JOB_STUCK_AFTER = {
+    "pending": 120,
+    "submitting": 120,
+    "submission_unknown": 120,
+    # 厂商正常生成也可能几分钟到十来分钟；10 分钟才提示，不误报。
+    "queued": 600,
+    "generating": 600,
+}
+
+
+def _as_utc(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        dt = value
+    elif isinstance(value, str):
+        try:
+            dt = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+
+
+def _seconds_between(start: Any, end: Any = None) -> int | None:
+    a = _as_utc(start)
+    b = _as_utc(end) if end is not None else datetime.now(UTC)
+    if a is None or b is None:
+        return None
+    return max(0, int((b - a).total_seconds()))
+
+
+def _live_job(job_id: str) -> dict[str, Any] | None:
+    try:
+        return deps.video_manager().snapshot(job_id)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _job_state(j: Any, live: dict[str, Any] | None = None) -> dict[str, Any]:
+    """一个视频任务的阶段/耗时/进度/卡住判定（给任务列表与批次进度共用）。"""
+    status = str(getattr(j, "status", "") or "pending")
+    stage_label = _JOB_STAGE_LABELS.get(status, status)
+    if status in _ACTIVE_JOB_STATUSES:
+        elapsed = _seconds_between(getattr(j, "created_at", None))
+    elif getattr(j, "finished_at", None):
+        elapsed = _seconds_between(getattr(j, "created_at", None), j.finished_at)
+    else:
+        elapsed = None
+
+    progress: float | None = None
+    if status in _ACTIVE_JOB_STATUSES and live is not None:
+        raw_progress = live.get("progress")
+        try:
+            progress = max(0.0, min(1.0, float(raw_progress)))
+        except (TypeError, ValueError):
+            progress = None
+
+    threshold = _JOB_STUCK_AFTER.get(status)
+    stuck = bool(
+        threshold is not None
+        and elapsed is not None
+        and elapsed >= threshold
+    )
+    stuck_reason = ""
+    if stuck and elapsed is not None:
+        mins = max(1, round(elapsed / 60))
+        if status == "submission_unknown":
+            stuck_reason = (
+                f"提交结果待核对已 {mins} 分钟：请先核对服务商任务号，避免重复提交。"
+            )
+        elif status in ("queued", "generating"):
+            stuck_reason = (
+                f"「{stage_label}」已持续 {mins} 分钟，可能是服务商排队较久，"
+                "也可能已卡住；可继续等待，或终止批次后重试本片段。"
+            )
+        else:
+            stuck_reason = (
+                f"「{stage_label}」已卡在提交前 {mins} 分钟，"
+                "可能网络或本地队列异常；可终止批次后重试本片段。"
+            )
+    return {
+        "stage_label": stage_label,
+        "elapsed_sec": elapsed,
+        "progress": round(progress, 3) if progress is not None else None,
+        "stuck": stuck,
+        "stuck_reason": stuck_reason,
+        "updated_at": (live or {}).get("updated_at"),
+    }
+
+
+def _job_brief(j: Any, live: dict[str, Any] | None = None) -> dict[str, Any]:
+    """批次/队列面板需要的任务摘要（不含提示词正文）。"""
+    state = _job_state(j, live)
+    return {
+        "id": j.id,
+        "shot_id": j.shot_id,
+        "status": j.status,
+        "error_message": j.error_message,
+        "created_at": j.created_at.isoformat() if j.created_at else None,
+        "finished_at": j.finished_at.isoformat() if j.finished_at else None,
+        **state,
+    }
 
 
 def _job_dict(j: Any) -> dict[str, Any]:
+    live = _live_job(j.id)
+    state = _job_state(j, live)
     return {
         "id": j.id,
         "shot_id": j.shot_id,
@@ -871,6 +1016,95 @@ def _job_dict(j: Any) -> dict[str, Any]:
         "params": j.params or {},
         "created_at": j.created_at.isoformat(),
         "finished_at": j.finished_at.isoformat() if j.finished_at else None,
+        **state,
+    }
+
+
+def _batch_payload(batch: Any) -> dict[str, Any]:
+    """批次进度 + 当前任务实时阶段，前端队列面板与顶栏徽标共用。"""
+    data = batch.to_dict()
+    store = deps.store()
+    job = store.get_video_job(batch.job_id) if batch.job_id else None
+    live = _live_job(job.id) if job is not None else None
+    current = _job_brief(job, live) if job is not None else None
+    total = len(batch.shot_ids)
+    completed = len(batch.results)
+
+    if batch.status == "done":
+        stage_label = "已完成"
+    elif batch.status == "failed":
+        stage_label = "出片中断"
+    elif batch.status == "aborted":
+        stage_label = "已终止"
+    elif batch.status == "awaiting_approval":
+        stage_label = "等待确认"
+    elif current is not None:
+        stage_label = current["stage_label"]
+    else:
+        stage_label = "准备下一片段"
+
+    if total <= 0:
+        progress = 0.0
+    elif batch.status == "done":
+        progress = 1.0
+    elif batch.status in ("running", "awaiting_approval"):
+        current_progress = float(current.get("progress") or 0.0) if current else 0.0
+        base = float(completed) + (current_progress if batch.status == "running" else 0.0)
+        progress = max(0.0, min(1.0, base / total))
+    else:
+        progress = max(0.0, min(1.0, completed / total))
+
+    active = batch.status in ("running", "awaiting_approval")
+    data.update({
+        "completed": completed,
+        "remaining": max(0, total - batch.current_index - 1) if active else 0,
+        "elapsed_sec": _seconds_between(batch.created_at),
+        "current_job": current,
+        "stage_label": stage_label,
+        "progress": round(progress, 3),
+        "stuck": bool(current and current.get("stuck")),
+        "stuck_reason": current.get("stuck_reason", "") if current else "",
+        "recovered": False,
+    })
+    return data
+
+
+def _recovered_batch_payload(project_id: str, active_jobs: list[Any]) -> dict[str, Any]:
+    """进程重启后内存批次没了，按 DB 里仍在途的任务重建只读进度（不能下命令）。"""
+    jobs = sorted(
+        active_jobs,
+        key=lambda j: (_as_utc(getattr(j, "created_at", None)) or datetime.min.replace(tzinfo=UTC)),
+    )
+    first = jobs[0]
+    briefs = [_job_brief(j, _live_job(j.id)) for j in jobs]
+    current = briefs[0]
+    total = len(jobs)
+    progress = 0.0
+    if total:
+        progress = max(0.0, min(1.0, float(current.get("progress") or 0.0) / total))
+    return {
+        "id": None,
+        "project_id": project_id,
+        "mode": "active",
+        "status": "running",
+        "current_index": 0,
+        "total": total,
+        "current_shot_id": first.shot_id,
+        "shot_ids": [j.shot_id for j in jobs],
+        "results": {},
+        "job_id": first.id,
+        "error": None,
+        "created_at": first.created_at.isoformat() if first.created_at else None,
+        "completed": 0,
+        "remaining": max(0, total - 1),
+        "elapsed_sec": _seconds_between(first.created_at),
+        "current_job": current,
+        "active_jobs": briefs,
+        "stage_label": current.get("stage_label") or "生成中",
+        "progress": round(progress, 3),
+        "stuck": bool(current.get("stuck")),
+        "stuck_reason": current.get("stuck_reason", ""),
+        "recovered": True,
     }
 
 
@@ -891,7 +1125,8 @@ def create_video_job(project_id: str, payload: VideoJobCreate) -> dict[str, Any]
     幂等：同一镜头已有在途任务时返回那个任务（`reused=True`），不新建、不重复计费。
     """
     common.get_project(project_id)
-    job, created = submit_video_job(project_id, payload)
+    # 用户手动点出片：审批是 Agent 权限护栏，不挡用户直接使用当前提示词。
+    job, created = submit_video_job(project_id, payload, human=True)
     return {
         "id": job.id,
         "status": "submitted" if created else job.status,
@@ -900,6 +1135,68 @@ def create_video_job(project_id: str, payload: VideoJobCreate) -> dict[str, Any]
         "usage": _job_usage(dict(job.params or {})),
         "reused": not created,
     }
+
+
+def _video_download_filename(raw: str | None, project_title: str) -> str:
+    """下载文件名清洗：只留 basename、去控制字符、限制长度；强制视频扩展名。"""
+    fallback = f"{(project_title or '问剧').strip() or '问剧'}·片段.mp4"
+    if not raw:
+        return fallback
+    name = Path(str(raw).replace("\\", "/")).name
+    name = "".join(ch for ch in name if ch >= " " and ch != "\x7f").strip(" .")
+    if not name:
+        return fallback
+    suffix = Path(name).suffix.lower()
+    if suffix in (".mp4", ".mov", ".webm", ".m4v"):
+        stem = Path(name).stem
+    else:
+        stem, suffix = name, ".mp4"
+    stem = stem.strip(" .")[:100] or "视频"
+    return f"{stem}{suffix}"
+
+
+def _remote_video_download(url: str, filename: str) -> StreamingResponse:
+    """代理服务商视频为附件下载：浏览器直链会被跨域忽略 download，且链接会过期。"""
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(404, "视频文件不可下载")
+    import httpx
+
+    client = httpx.Client(
+        timeout=httpx.Timeout(180.0, connect=20.0),
+        follow_redirects=True,
+        trust_env=False,
+    )
+    try:
+        req = client.build_request("GET", url, headers={"User-Agent": "wenju-download/1.0"})
+        resp = client.send(req, stream=True)
+    except Exception as e:  # noqa: BLE001
+        client.close()
+        raise HTTPException(502, f"下载视频失败：{str(e)[:120]}") from e
+    if resp.status_code >= 400:
+        status = resp.status_code
+        resp.close()
+        client.close()
+        raise HTTPException(502, f"下载视频失败（服务商返回 {status}，链接可能已过期）")
+
+    headers = common.content_disposition(filename, inline=False)
+    content_length = resp.headers.get("content-length")
+    if content_length:
+        headers["Content-Length"] = content_length
+
+    def _stream():
+        try:
+            for chunk in resp.iter_bytes(1024 * 1024):
+                if chunk:
+                    yield chunk
+        finally:
+            resp.close()
+            client.close()
+
+    return StreamingResponse(
+        _stream(),
+        media_type=resp.headers.get("content-type") or "video/mp4",
+        headers=headers,
+    )
 
 
 @router.get("/projects/{project_id}/video/jobs")
@@ -914,6 +1211,38 @@ def get_video_job(job_id: str) -> dict[str, Any]:
     if not j:
         raise HTTPException(404, "任务不存在")
     return {"project_id": j.project_id, **_job_dict(j)}
+
+
+@router.get("/projects/{project_id}/video/jobs/{job_id}/download")
+def download_video_job(
+    project_id: str,
+    job_id: str,
+    name: str | None = Query(default=None, max_length=160),
+) -> Response:
+    """下载单个片段的任务成片（附件）。
+
+    - 本服务素材（/api/assets/file/...）直接按本地内容返回；
+    - 服务商临时链接由服务端代理成附件流式下载——浏览器对跨域 URL 会忽略
+      `download` 属性，且厂商链接会过期；下载文件名由前端按片段序号/标题传入。
+    """
+    project = common.get_project(project_id)
+    job = deps.store().get_video_job(job_id)
+    if job is None or job.project_id != project_id:
+        raise HTTPException(404, "任务不存在")
+    if job.status != "succeeded" or not job.video_url:
+        raise HTTPException(409, "这个片段还没有可下载的视频")
+    filename = _video_download_filename(name, project.title)
+    url = str(job.video_url)
+    if url.startswith("/api/assets/file/"):
+        asset_id = url.split("?", 1)[0].rsplit("/", 1)[-1]
+        asset = deps.store().get_asset(asset_id)
+        if asset is not None:
+            from .assets import asset_download_response
+
+            return asset_download_response(asset, filename=filename)
+    if url.startswith("/"):
+        raise HTTPException(404, "视频文件不可下载")
+    return _remote_video_download(url, filename)
 
 
 @router.post("/video/jobs/{job_id}/cancel")
@@ -939,7 +1268,7 @@ def release_unknown_video_job(job_id: str) -> dict[str, Any]:
 @router.post("/video/jobs/{job_id}/retry")
 def retry_video_job(job_id: str) -> dict[str, Any]:
     """重试失败的视频生成任务（业务体在 app/video/service.py）。"""
-    return _video_service.retry_video_job(job_id)
+    return _video_service.retry_video_job(job_id, human=True)
 
 
 @router.post("/projects/{project_id}/video/shots/{shot_id}/reroll")
@@ -952,7 +1281,7 @@ def reroll_shot(project_id: str, shot_id: str, version_id: str | None = None) ->
     是整段片段（组头），返回里 unit_shot_id 说明实际重出的是哪条。
     """
     common.get_project(project_id)
-    return _video_service.reroll_shot(project_id, shot_id, version_id=version_id)
+    return _video_service.reroll_shot(project_id, shot_id, version_id=version_id, human=True)
 
 
 # ---------- 批量生成（自动 / 审批模式） ----------
@@ -963,17 +1292,30 @@ def reroll_shot(project_id: str, shot_id: str, version_id: str | None = None) ->
 @router.post("/projects/{project_id}/video/generate-batch")
 def generate_batch(project_id: str, payload: BatchCreateRequest) -> dict[str, Any]:
     """按最新视频版本的镜头计划批量生成（业务体在 app/video/service.py）。"""
-    return _video_service.generate_batch(project_id, payload)
+    result = _video_service.generate_batch(project_id, payload, human=True)
+    batch = deps.batch_manager().get(result.get("id") or "") if isinstance(result, dict) else None
+    return _batch_payload(batch) if batch is not None else result
 
 
 @router.get("/projects/{project_id}/video/batch")
 def get_latest_batch(project_id: str) -> dict[str, Any]:
-    """查询项目最新批次的进度（前端轮询用）。"""
+    """查询项目最新批次的实时进度（前端轮询用）。
+
+    批次状态在内存；进程重启后内存批次作废，但数据库里可能仍有在途任务
+    （巡检会接管）。此时用任务表重建只读进度，队列面板仍有东西可看，
+    不至于显示「无任务」而让用户以为卡死。
+    """
     common.get_project(project_id)
     batch = deps.batch_manager().latest_for_project(project_id)
-    if batch is None:
+    if batch is not None:
+        return _batch_payload(batch)
+    active = [
+        j for j in deps.store().list_video_jobs(project_id)
+        if j.status in _ACTIVE_JOB_STATUSES
+    ]
+    if not active:
         return {"id": None, "status": "none"}
-    return batch.to_dict()
+    return _recovered_batch_payload(project_id, active)
 
 
 class BatchCommandRequest(BaseModel):
@@ -998,7 +1340,8 @@ def batch_command(batch_id: str, payload: BatchCommandRequest) -> dict[str, Any]
     version_id = versions[-1].id if versions else None
 
     def _resubmit(shot_id: str) -> str | None:
-        return _batch_submit(batch.project_id, provider, model, version_id, prev_resolution, prev_aspect)(shot_id)
+        return _batch_submit(batch.project_id, provider, model, version_id,
+                             prev_resolution, prev_aspect, human=True)(shot_id)
 
     try:
         if payload.command == "approve":
@@ -1011,7 +1354,7 @@ def batch_command(batch_id: str, payload: BatchCommandRequest) -> dict[str, Any]
         raise HTTPException(404, str(e)) from e
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
-    return batch.to_dict()
+    return _batch_payload(batch)
 
 
 # ---- 成片合成（拼装 + 可选配音/字幕） ----

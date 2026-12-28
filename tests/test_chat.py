@@ -285,6 +285,10 @@ def test_approval_confirm_via_meta(store, llm, settings, sample_text):
     out = chat_once(store, llm, settings, conversation_id=None, project_id=pid, message="",
                     meta={"intent": "approve_prompts", "approval_id": approval_id, "action": "confirm"})
     assert "已批准" in out["reply"], out
+    # 批准路径不再冒「已生成新版本 / 查看剧本」卡片；回复也不吐镜头 id 列表或工程话术
+    assert out["payloads"] == []
+    assert "shot_a" not in out["reply"]
+    assert "批准卡片上已长出" not in out["reply"]
     assert store.get_pending_approval(approval_id).status == "confirmed"
     v = sorted(store.list_video_versions(pid), key=lambda x: x.created_at)[-1]
     assert next(s for s in v.shots if s["id"] == "shot_a")["prompt_status"] == "approved"
@@ -913,8 +917,10 @@ def test_system_prompt_stays_within_budget():
     # 那是每轮都要生效的行为约定，不能靠 load_skill 现取，故预算放宽到 2900。
     # D-XX 起第 7 个 main 技能「切换作品」进目录，且目录行多了中文显示名
     # （`- 切换作品（project-switch）：…`）——每行都长几个字，预算放宽到 3100。
+    # 2026-12-27 批准卡直发规则（用户要出片时有待审提示词直接发卡，不先问一轮）
+    # 并入「批准提示词」触发行，预算放宽到 3200。
     # 纪律不变：**目录只放一行摘要，正文永远靠 load_skill 现取**。
-    assert len(system_prompt()) < 3100, f"系统提示 {len(system_prompt())} 字，超出预算"
+    assert len(system_prompt()) < 3200, f"系统提示 {len(system_prompt())} 字，超出预算"
 
 
 def test_every_trigger_points_at_a_real_tool(store, llm):

@@ -150,15 +150,26 @@ def test_submit_group_head_用单镜提示词仍被挡(client, sample_text, monk
     assert "不一致" in resp.json()["detail"]
 
 
-def test_submit_group_组内有需修改则不投(client, sample_text, monkeypatch):
-    """组员被标「需修改」→ 整段拒发。"""
+def test_submit_group_组内有需修改则用户手动仍可投(client, sample_text, monkeypatch):
+    """用户手动提交不受「组员需修改」提示词审批闸门限制；Agent 工具链仍拒发。"""
     monkeypatch.setattr(video_service, "_submit_video_job", lambda job: None)
     project = _project(client, sample_text)
     version_id = _version(client, project["id"], _group_shots(member_status="needs_revision"))
 
     resp = _submit(client, project["id"], version_id, "shot_a_000", GROUP_PROMPT)
-    assert resp.status_code == 409, resp.text
-    assert "需要修改" in resp.json()["detail"]
+    assert resp.status_code == 200, resp.text
+
+    # 同样内容走 Agent 路径（service 默认 human=False）必须仍 409
+    from fastapi import HTTPException
+    from app.video.service import VideoJobCreate, submit_video_job
+
+    with pytest.raises(HTTPException) as exc:
+        submit_video_job(project["id"], VideoJobCreate(
+            shot_id="shot_a_000", provider="minimax", model="default",
+            prompt=GROUP_PROMPT, version_id=version_id,
+        ))
+    assert exc.value.status_code == 409
+    assert "需要修改" in exc.value.detail
 
 
 # ---------- 对话工具 ----------

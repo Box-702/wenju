@@ -656,6 +656,13 @@ def audit_breakdowns(breakdowns: list[Any]) -> list[str]:
 #: 组提示词每个机位同样是一份完整正文，预算按机位数线性放大。
 _PROMPT_BODY_BUDGET = 500
 
+#: 强动作/兵器碰撞词：用于「动作过载」审计（同镜 6 个以上必然跳帧/穿模）。
+_COMBAT_ACTION_RE = re.compile(
+    r"纵身|跃起|腾空|翻身|落地|横扫|扫飞|扫向|劈向|劈下|砍向|刺向|"
+    r"踢翻|踢向|踹|侧踢|倒翻|滚落|翻滚|脱手|断成|断裂|撞上|撞飞|"
+    r"包抄|举枪|格挡|招架|击飞|击退|砸向|掀翻"
+)
+
 
 def _shot_segments(text: str) -> list[str]:
     """把组提示词按机位切成段；单镜提示词原样返回一段。
@@ -785,6 +792,38 @@ def audit_video_prompt(
             )
             if msg not in issues:
                 issues.append(msg)
+        # 动作过载（2026-12-27 出片复盘：4 秒塞「跃起→横扫→断枪→倒翻→滚坡」
+        # 这种整场打斗摘要，模型只会丢动作、翻方向、多人穿模）：按机位段数
+        # 强动作/兵器碰撞动词，声音行里提到的同一动作不重复计数。
+        # 声音层有的写「声音：…」有的直接用「底噪…」开头（DP 两种都写过），
+        # 都要截掉，否则声事件里重复提到的动作词会把过载数虚高。
+        # 过载阈值校准：旧动作场提示词 12/15 次命中（整场打斗摘要），
+        # 动作指导+DP 收敛后的单招式段落约 7–9 次（含起手/落点重复描述），
+        # 阈值定在 10：仍能抓出旧式多招连打，又不对“单招+接地”误报。
+        action_part = re.split(r"声音[：:]|底噪", seg, maxsplit=1)[0]
+        combat_hits = _COMBAT_ACTION_RE.findall(action_part)
+        if len(combat_hits) >= 10:
+            msg = (
+                f"动作过载（本镜连续 {len(combat_hits)} 个强动作/碰撞）：一镜只保留"
+                "一个主招式 + 一个明确结果，其余动作分到相邻镜头，否则模型会跳帧、"
+                "翻转运动方向或让多人穿模"
+            )
+            if msg not in issues:
+                issues.append(msg)
+        # 单主体从左右两侧同时出现 = 方位/人数矛盾（天兵1号从画面左右两侧
+        # 向中心包抄），模型要么把人物分裂成两个，要么方向乱跳。
+        side_m = re.search(r"[^，。；;\n]{0,12}从画面左右两侧", seg) or re.search(
+            r"[^，。；;\n]{0,12}从左右两侧", seg
+        )
+        if side_m:
+            clause = side_m.group(0)
+            if not re.search(r"两路|左右各|各有一|两人|两名|数名|众人|群人|一队|一伙|左右各一", clause):
+                msg = (
+                    f"方位矛盾（「{clause[:18]}」）：单个主体不能同时从画面左右两侧"
+                    "出现——写清两侧各是谁，或改成单侧"
+                )
+                if msg not in issues:
+                    issues.append(msg)
         # 同一句写两遍：先剥 lock 重述块与头部锚块（设计性重复不算病）。
         dup = find_repeated_clause(strip_lock_blocks(seg))
         if dup:

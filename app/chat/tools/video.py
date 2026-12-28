@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 from langchain_core.tools import tool
@@ -17,9 +18,26 @@ from .generation_models import options as generation_options, resolve as resolve
 
 # 任务状态 -> 中文展示。提示词状态用 context.PROMPT_STATUS_LABELS（单一来源）。
 JOB_STATUS_LABELS = {
-    "pending": "排队中", "queued": "排队中", "generating": "生成中",
+    "pending": "等待提交", "submitting": "提交中", "queued": "服务商排队中",
+    "generating": "生成中", "submission_unknown": "提交结果待核对",
     "succeeded": "已出片", "failed": "失败", "cancelled": "已取消",
 }
+
+
+def _age_seconds(value: Any) -> int | None:
+    """任务/批次创建至今的秒数（DB 读回的 datetime 可能是 naive UTC）。"""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=UTC)
+    return max(0, int((datetime.now(UTC) - value).total_seconds()))
 
 
 def build(ctx: ToolContext) -> list:
@@ -66,7 +84,7 @@ def build(ctx: ToolContext) -> list:
 
     @tool
     def approve_video_prompts(project_id: str, shot_ids: str = "") -> str:
-        """发起「批准镜头提示词」的请求——批准正式生效需要用户确认（点对话里的确认卡片，或回复「批准」）。注意：出片花钱，最终决定权在服务端硬闸门手里，你只能发起，不能代替用户批准。参数：project_id=项目 id；shot_ids=镜头 id 列表（逗号分隔），留空=请求批准全部有待审提示词的镜头。"""
+        """发起「批准镜头提示词」的确认卡——批准正式生效需要用户点对话里的确认卡片（或回复「批准」）。用户说「开始生成视频 / 出片」但提示词还没批时，直接调用本工具把确认卡发出来（卡本身就是用户确认动作，不要先文字问「要不要发起请求」再等用户重复确认）；只问进度/状态时才只查不调。注意：出片花钱，最终决定权在服务端硬闸门手里，你只能发起，不能代替用户批准。参数：project_id=项目 id；shot_ids=镜头 id 列表（逗号分隔），留空=请求批准全部有待审提示词的镜头。"""
         p = ctx.project(project_id)
         current = ctx.active_video_version(p)
         if current is None or not current.shots:
@@ -392,7 +410,7 @@ def build(ctx: ToolContext) -> list:
             )
         target["video_prompt"] = new_prompt
         target["prompt_status"] = "needs_review"
-        target["prompt_review_note"] = "对话中编辑，待审"
+        target["prompt_review_note"] = ""
 
         # style_guide 是 dict property：安全取 camera_style（审计排除用）。
         style_ctx = str((v.style_guide or {}).get("camera_style") or "")
@@ -622,6 +640,64 @@ def build(ctx: ToolContext) -> list:
             if failed:
                 line += f"，失败 {failed}（可重出）"
             blocks.append(line)
+
+        # 出片队列：当前第几个 / 停在哪 / 已等多久（用户反馈出片后完全黑盒）
+        try:
+            from ...deps import batch_manager as _batch_manager
+
+            batch = _batch_manager().latest_for_project(p.id)
+        except Exception:  # noqa: BLE001  队列模块不可用时别拖垮状态查询
+            batch = None
+        active_statuses = ("pending", "submitting", "queued", "generating", "submission_unknown")
+        if batch is not None and batch.status in ("running", "awaiting_approval"):
+            total = len(batch.shot_ids)
+            pos = min(batch.current_index + 1, total) if total else 0
+            done = len(batch.results)
+            job = store.get_video_job(batch.job_id) if batch.job_id else None
+            if batch.status == "awaiting_approval":
+                stage = "等待确认"
+            elif job is not None:
+                stage = JOB_STATUS_LABELS.get(job.status, job.status or "状态未知")
+            else:
+                stage = "准备下一片段"
+            waited = _age_seconds(job.created_at) if job is not None else _age_seconds(batch.created_at)
+            line = f"【出片队列】第 {pos}/{total} 个，{stage}，已完成 {done}/{total}"
+            if waited is not None:
+                stale = (
+                    job is not None
+                    and (
+                        (job.status in ("queued", "generating") and waited >= 600)
+                        or (job.status in ("pending", "submitting", "submission_unknown") and waited >= 120)
+                    )
+                )
+                line += f"；当前片段已等待 {waited // 60} 分 {waited % 60} 秒"
+                if stale:
+                    line += "（等待较久，可能已卡住或服务商排队，可到分镜页出片队列查看，必要时终止批次后重试）"
+            blocks.append(line)
+        elif batch is not None and batch.status == "failed":
+            blocks.append(f"【出片队列】上一批次中断：{batch.error or '未知原因'}")
+        else:
+            try:
+                active = [
+                    j for j in store.list_video_jobs(p.id)
+                    if j.status in active_statuses
+                ]
+            except Exception:  # noqa: BLE001
+                active = []
+            if active:
+                first = sorted(active, key=lambda j: j.created_at or datetime.min)[0]
+                waited = _age_seconds(first.created_at)
+                stage = JOB_STATUS_LABELS.get(first.status, first.status or "状态未知")
+                tail = f"，已等待 {waited // 60} 分 {waited % 60} 秒" if waited is not None else ""
+                stale = bool(
+                    waited is not None and (
+                        (first.status in ("queued", "generating") and waited >= 600)
+                        or (first.status in ("pending", "submitting", "submission_unknown") and waited >= 120)
+                    )
+                )
+                if stale:
+                    tail += "（等待较久，可能已卡住或服务商排队）"
+                blocks.append(f"【出片任务】{len(active)} 个片段在途，当前{stage}{tail}")
 
         # 合成
         pid = p.id

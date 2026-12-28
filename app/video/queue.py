@@ -94,6 +94,7 @@ class VideoJobManager:
                 "error": None,
                 "progress": 0.0,
                 "submitted_at": datetime.now(UTC).isoformat(),
+                "updated_at": datetime.now(UTC).isoformat(),
                 "finished_at": None,
             }
 
@@ -188,6 +189,15 @@ class VideoJobManager:
         with self._lock:
             return job_id in self._jobs
 
+    def snapshot(self, job_id: str) -> dict[str, Any] | None:
+        """任务的内存态快照（进度 / 最近心跳等）；不存在返回 None。
+
+        只读、返回浅拷贝：调用方（API 进度接口）不会改到轮询线程的状态。
+        """
+        with self._lock:
+            job = self._jobs.get(job_id)
+            return dict(job) if job else None
+
     def attach(
         self,
         job_id: str,
@@ -217,6 +227,7 @@ class VideoJobManager:
                 "error": None,
                 "progress": 0.0,
                 "submitted_at": datetime.now(UTC).isoformat(),
+                "updated_at": datetime.now(UTC).isoformat(),
                 "finished_at": None,
             }
             # 指纹要清掉：接管后第一次状态上报必须触发回调，否则 DB 不会更新。
@@ -247,6 +258,7 @@ class VideoJobManager:
             job = self._jobs.get(job_id)
             if not job:
                 return
+            job["updated_at"] = datetime.now(UTC).isoformat()
             job.update(fields)
             snapshot = dict(job)
 
